@@ -250,6 +250,78 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
 ---
 
+## ✅ 音乐 App「发现」页 + 歌曲评论区 + 乐评转发卡片：已做完（2026-12-13）
+
+**已合并进 `master`，久真机验过，线上生效。**
+分支 `feat/music-discover-comments` **留着没删，她没说要删。**
+
+### 她拍板的要点
+- **不加底栏，放顶部入口**：保留 `My Cloud` 原有「每日推荐」一键开播和底部迷你播放器布局，在顶部右上角搜索图标旁加一颗「发现」按钮（指南针图标），搜索页顶部同样带入口。
+- **「发现」页**：问候语 + 搜索框、每日推荐卡片（点卡片进完整列表挑歌、点 ▶ 播全部）、为你推荐的歌单（已登录走 `recommend/resource`，未登录或为空退回 `personalized`）、排行榜（`toplist/detail` 带前 3 首预览）、实时热搜（`search/hot/detail`，点热搜词直接跳去搜）。
+- **歌曲评论区 + 转发给角色**：播放网易云歌曲时，播放页「喜欢」旁加「评论」按钮（本地音乐/写歌生成的不显示），支持「最热 / 最新」切换和加载更多（不放发评论输入框，代理仅放行读评论）；每条评论带「转发」键，选角色（可附一句附言）后发成音乐评论卡片并**直接跳进和 TA 的聊天界面**。
+- **复用 `music_card` 通道**：`metadata.intent = 'comment_share'` + `metadata.comment`，不新增 `MessageType`，自动兼容聊天白框美化、备份恢复和 AI 上下文/记忆归档（`utils/messageFormat.ts` 已同步格式化）。
+
+### 改动清单（关键词 `musicDiscoverHelpers` / `comment_share` / `NeteaseDiscoverPage` 可 grep）
+- **全新文件（上游零冲突）**：`apps/music/musicDiscoverHelpers.ts`、`apps/music/NeteaseDiscoverPage.tsx`、`apps/music/SongCommentsModal.tsx`、`utils/musicDiscoverHelpers.test.ts`
+- **既有文件接线点**：`context/MusicContext.tsx`（`musicApi` 补 5 个已放行接口包装）、`apps/music/MusicUI.tsx`（`SubActions` 补 `onComments`）、`apps/music/NeteaseProfilePage.tsx`（顶部加「发现」按钮）、`apps/MusicApp.tsx`（挂 `discover` 视图、`playerBackView`、热搜直搜和评论弹窗）、`components/chat/MessageItem.tsx`（`music_card` 内渲染 `comment_share` 卡片）、`utils/messageFormat.ts`（`comment_share` 文本序列化）
+- **验证**：`utils/musicDiscoverHelpers.test.ts` **3 passed**，音乐与聊天白框回归 **66 passed**，`NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过（`Static cache: 49 shell files (6.2 MiB), 1590 versioned resources`）。
+
+---
+
+## ⏳ 共读室写入记忆后发送私聊居中纪念小卡片：已推送分支，待真机验收（2026-12-13）
+
+**分支 `feat/reading-room-chat-card`（从最新 `origin/master` `c6b59854` 开出）已推送，待久真机验收后再决定是否合入 `master`。**
+
+### 她拍板的要点
+- **居中藏书票风格**：写入记忆宫殿/神经链接成功后，按预览页开关自动发一张居中纪念小卡片到对应角色的私聊窗口（复古米纸渐变 + 内嵌书页框 + 右上角燕尾书签丝带 + 书名/章节 + 借书卡虚线 + 极简一句话 + 右下朱砂小方印「共读」）。
+- **零额外请求、极简文案**：提取记忆卡片时顺带由副 LLM 生成一句 20～55 字的 `chatCardSummary`（兼容旧版裸数组返回与纯手写兜底），在预览页底部可开关、可直接改字；发进私聊不自动触发角色回复，也不随「撤销归档」删掉。
+
+### 改动清单（3 个上游接线点，关键词 `reading_card` / `ReadingRoomCard` 可 grep）
+- **全新文件（上游零冲突）**：`components/chat/ReadingRoomCard.tsx`
+- **共读室自身文件**：`features/readingRoom/archive.ts`、`features/readingRoom/ReadingArchiveReview.tsx`、`features/readingRoom/ReadingRoomSettings.tsx`、`apps/ReadingRoomApp.tsx`、`utils/readingRoomArchive.test.ts`
+- **既有上游文件接线点**：
+  - `types.ts`（`MessageType` 加 `'reading_card'`）
+  - `utils/chatMessageVisibility.ts`（`chatPreviewText` 返回 `'[共读记录]'`，`isVisibleChatMessage` 在开启隐藏系统日志时保留 `reading_card`）
+  - `components/chat/MessageItem.tsx`（`isSystem` 分支居中渲染 `<ReadingRoomCard />` + `React.memo` 比对 `readingCard`）
+- **验证**：`utils/readingRoomArchive.test.ts` + `utils/chatMessageVisibility.test.ts` **65 passed**，`NODE_OPTIONS="--max-old-space-size=3072" npx vite build` 通过（`Static cache: 49 shell files (6.2 MiB), 1590 versioned resources`）。
+
+---
+
+## ✅ 聊天表情包栏「颜文字」专区：已做完（2026-12-13）
+
+**已合并进 `master`，久真机验过，线上生效。**
+分支 `feat/kaomoji-panel` **留着没删，她没说要删。**
+
+### 她拍板的要点
+- **1A（光标插入）**：点颜文字直接插进聊天输入框当前光标处（未聚焦时追加到末尾），并把用过的颜文字置顶方便下次点。
+- **2A（仅存本机）**：存在 `localStorage`（`sullyos_kaomoji_v1`），不碰上游备份清单；管理模式提供「复制全部」「补回默认」，添加弹窗支持多行批量粘贴并自动去重。
+- 私聊和群聊共用 `ChatInputArea`，两边直接生效。
+
+### 改动清单（1 个上游接线点，关键词 `kaomojiStore` 可 grep）
+- **全新文件（上游零冲突）**：`utils/kaomojiStore.ts`、`utils/kaomojiStore.test.ts`、`components/chat/KaomojiPanel.tsx`（添加/复制兜底弹窗均经 `createPortal` 挂到 `document.body`，避免被聊天美化覆盖）
+- **既有文件接线点**：`components/chat/ChatInputArea.tsx`（顶部表情分组栏最左加「颜文字」标签、右侧铅笔切管理模式、主体切 `<KaomojiPanel />`）
+- **验证**：`utils/kaomojiStore.test.ts` **5 passed**，`NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过（`Static cache: 49 shell files (6.2 MiB), 1590 versioned resources`）。
+
+---
+
+## ✅ 共读室「写进记忆」改多条记忆卡片 + 增量游标：已做完（2026-12-12）
+
+**已合并进 `master`，久验过并点头合入，线上生效。**
+分支 `memory_palace_write_summary` **留着没删，她没说要删。**
+
+### 改了什么（零上游改动，全在共读室自身 7 个文件内）
+1. **一轮直接拆成多条记忆卡片（不再先压成一段 180 字再走外部搬家二次硬拆）**：
+   - `features/readingRoom/archive.ts`：新增 `buildReadingArchiveBatchTranscripts`（按 24,000 字分批、带时间戳与双方真名、排除心象和划线前后文）、`buildReadingMultiMemoryPrompt`、`parseReadingMemoryExtractionReply`、`extractReadingRoomMemories`、`commitReadingMemoriesToPalace`（确认后直接向量化入库 + 建时间/情绪关联 + 巩固 + 生成带 `palaceMemoryId` 的神经链接条目，不再跑第二轮副 LLM）。
+2. **预览页改成所见即所得的多条卡片**（`features/readingRoom/ReadingArchiveReview.tsx`）：每张卡片可改字、切房间（7 房间）、改日期、删除，支持「+ 手动加一条记忆」以及在「只整理新讨论 / 整理整个窗口」之间切换。
+3. **增量游标 + 删消息兜底**（`features/readingRoom/types.ts`、`features/readingRoom/discussion.ts`、`features/readingRoom/ReadingRoomSettings.tsx`、`apps/ReadingRoomApp.tsx`）：
+   - 写入成功后在窗口记录 `memoryArchivedLastMessageId` 和 `memoryArchivedLastMessageAt`（撤销归档不清除）；
+   - 有新讨论时按钮亮成橙色「有新讨论 · 写进记忆」，默认只提取上次写入后的新消息；若游标消息被单条删掉，按 `memoryArchivedLastMessageAt` 时间兜底；
+   - 旧版本已写过但无游标的窗口，首次弹窗确认按整窗跑一次并顺手记下位置；
+   - 暂不自动建事件盒（久确认先不加）。
+4. **验证**：共读室 7 个测试文件 **199 passed**（`utils/readingRoomArchive.test.ts` 45 条），`NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过（`Static cache: 49 shell files (6.2 MiB), 1590 versioned resources`）。
+
+---
+
 ## ✅ AI 生图功能（OpenAI 兼容 + NovelAI 原生）：已做完（2026-12-11）
 
 **已合并进 `master`，久真机验过，线上生效。**
@@ -266,7 +338,8 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 ### 改动清单（第九个改动点）
 - **全新文件（上游零冲突）**：
   - `api/novelai/generate.ts`（NovelAI Vercel 同域转发，含 `?verify=1` 验 Token）
-  - `api/imagegen/proxy.ts`（OpenAI 兼容接口可选同域转发，防 CORS）
+  - `api/imagegen/proxy.ts`（OpenAI 兼容接口可选同域转发，防 CORS 与 SSRF）
+  - `netlify/functions/novelai-generate.ts` / `netlify/functions/imagegen-proxy.ts`（同上两项的 Netlify Functions v2 适配，自定义 `/api/*` 路径，零改 `netlify.toml`）
   - `utils/imageGenTypes.ts` / `utils/imageGen.ts` / `utils/imageGen.test.ts`
   - `components/settings/ImageGenSettingsSection.tsx`
   - `components/chat/GeneratedImageBubble.tsx` / `components/chat/GeneratedImageModal.tsx`

@@ -32,6 +32,7 @@ import TokenImg from '../os/TokenImg';
 import EmojiImage from './EmojiImage';
 import ChatImage from './ChatImage';
 import GeneratedImageBubble from './GeneratedImageBubble';
+import ReadingRoomCard from './ReadingRoomCard';
 import { SARSpeechSwitch } from '../sar/SARSpeechSwitch';
 import McdCard from './McdCard';
 import HtmlCard from './HtmlCard';
@@ -1519,6 +1520,24 @@ const MessageItem = React.memo(({
     if (isSystem) {
         const isCallSummary = m.metadata?.source === 'call-end-popup';
 
+        // 共读室写入记忆后附带的居中纪念小卡片
+        if (m.type === 'reading_card') {
+            return (
+                <div className={`flex items-center w-full ${selectionMode ? 'pl-8' : ''} animate-fade-in relative transition-[padding] duration-300`}>
+                    {selectionMode && (
+                        <div className="absolute left-2 top-1/2 -translate-y-1/2 cursor-pointer z-20" onClick={() => onToggleSelect(m.id)}>
+                            <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${isSelected ? 'bg-primary border-primary' : 'border-slate-300 bg-white/80'}`}>
+                                {isSelected && <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>}
+                            </div>
+                        </div>
+                    )}
+                    <div className="w-full px-4 my-3" {...interactionProps}>
+                        <ReadingRoomCard card={m.metadata?.readingCard} fallbackContent={m.content} />
+                    </div>
+                </div>
+            );
+        }
+
         // Guidebook end card — rendered as pretty card, not ugly system pill
         if (m.type === 'score_card') {
             let scoreData: any = null;
@@ -1928,6 +1947,103 @@ const MessageItem = React.memo(({
 
     if (m.type === 'music_card' && m.metadata?.song) {
         const song = m.metadata.song as { songId: number; name: string; artists: string; albumPic: string };
+        const commentShare = m.metadata.intent === 'comment_share' ? (m.metadata.comment as {
+            content?: string;
+            userName?: string;
+            userAvatar?: string;
+            likedCount?: number;
+            timeStr?: string;
+            ipLocation?: string;
+            note?: string;
+        } | undefined) : undefined;
+
+        if (commentShare?.content) {
+            const likeNum = Number(commentShare.likedCount || 0);
+            const likeText = likeNum >= 100_000_000
+                ? `${(likeNum / 100_000_000).toFixed(1).replace(/\.0$/, '')}亿`
+                : likeNum >= 10_000
+                    ? `${(likeNum / 10_000).toFixed(1).replace(/\.0$/, '')}万`
+                    : String(likeNum);
+            return commonLayout(
+                <div
+                    className="sully-chat-card-face w-64 rounded-2xl overflow-hidden shadow-sm border"
+                    style={{
+                        borderColor: '#e6daf4',
+                        background: 'linear-gradient(145deg, #ffffff 0%, #f8f3ff 60%, #eef5ff 100%)',
+                    }}
+                >
+                    {/* 顶部歌曲信息条 */}
+                    <div className="px-3 pt-3 pb-2 flex items-center gap-2.5 border-b" style={{ borderColor: '#ece4f7' }}>
+                        <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 flex items-center justify-center"
+                            style={{ background: 'linear-gradient(135deg, #8b7ab8 0%, #6b95c7 100%)' }}>
+                            {song.albumPic ? (
+                                <TokenImg
+                                    value={song.albumPic}
+                                    alt=""
+                                    className="w-full h-full object-cover"
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                />
+                            ) : (
+                                <span style={{ color: 'rgba(255,255,255,0.9)', fontSize: '16px' }}>♪</span>
+                            )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                            <div className="font-bold text-xs truncate leading-snug"
+                                style={{ color: '#2a1f4d', fontFamily: `'Noto Serif','Georgia',serif` }}>
+                                {song.name || '未命名'}
+                            </div>
+                            <div className="text-[10px] truncate mt-0.5" style={{ color: '#7a6b9b' }}>
+                                {song.artists || '—'}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 评论正文 */}
+                    <div className="px-3 py-2.5 space-y-2">
+                        <div className="text-[12px] leading-relaxed whitespace-pre-wrap break-words"
+                            style={{ color: '#2c2444' }}>
+                            “{commentShare.content}”
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[10px]" style={{ color: '#8a7ca8' }}>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                                {commentShare.userAvatar ? (
+                                    <img
+                                        src={commentShare.userAvatar}
+                                        alt=""
+                                        className="w-4 h-4 rounded-full object-cover shrink-0"
+                                        loading="lazy"
+                                        referrerPolicy="no-referrer"
+                                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                                    />
+                                ) : null}
+                                <span className="truncate">{commentShare.userName || '网易云用户'}</span>
+                            </div>
+                            {likeNum > 0 && (
+                                <span className="shrink-0" style={{ color: '#d86c97' }}>♥ {likeText}</span>
+                            )}
+                        </div>
+
+                        {commentShare.note && (
+                            <div className="pt-1.5 border-t text-[11px] leading-snug whitespace-pre-wrap break-words"
+                                style={{ borderColor: '#ece4f7', color: '#4c3e73' }}>
+                                {commentShare.note}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* 底栏 */}
+                    <div className="px-3 py-1.5 flex items-center gap-1 text-[9px] border-t"
+                        style={{ color: '#a89bc5', borderColor: '#ece4f7', background: 'rgba(255,255,255,0.45)' }}>
+                        <span style={{ color: '#5a49a8', fontWeight: 600 }}>Shizuku Music</span>
+                        <span>·</span>
+                        <span>乐评分享</span>
+                    </div>
+                </div>
+            );
+        }
+
         const intent = (m.metadata.intent || 'join') as 'join' | 'add' | 'join_and_add';
         const isTogether = intent === 'join' || intent === 'join_and_add';
         const addedTo = m.metadata.addedToPlaylistTitle as string | undefined;
@@ -3828,6 +3944,7 @@ const MessageItem = React.memo(({
            prev.msg.metadata?.generatedImage?.activeIndex === next.msg.metadata?.generatedImage?.activeIndex &&
            prev.msg.metadata?.generatedImage?.images?.length === next.msg.metadata?.generatedImage?.images?.length &&
            prev.msg.metadata?.generatedImage?.prompt === next.msg.metadata?.generatedImage?.prompt &&
+           prev.msg.metadata?.readingCard === next.msg.metadata?.readingCard &&
            prev.thinkingChainOptions === next.thinkingChainOptions &&
            prev.msg.metadata?.sarModuleSurface?.surface === next.msg.metadata?.sarModuleSurface?.surface &&
            prev.isFirstInGroup === next.isFirstInGroup &&
