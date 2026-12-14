@@ -4,6 +4,7 @@ import { getApiCallAmbientContext, type ApiCallMeta } from './apiCallLog';
 import { extractContent, safeFetchJson } from './safeApi';
 import { resolveEffectiveSlot, slotFromPreset } from './apiSlots';
 import { isBlobRef } from './blobRef';
+import { getXhsCardImageRefs } from './xhsCardImages';
 
 export const VISION_DESCRIPTION_METADATA_KEY = 'visionDescription';
 
@@ -159,7 +160,12 @@ export async function materializeVisionDescriptions(
 ): Promise<Message[]> {
   if (config?.enabled !== true) return messages;
   if (!isVisionApiReady(config)) {
-    if (messages.every(m => m.type !== 'image' && m.type !== 'friend_feed_share_card')) return messages;
+    const hasVisionTarget = messages.some((m) => (
+      m.type === 'image'
+      || m.type === 'friend_feed_share_card'
+      || (m.type === 'xhs_card' && getXhsCardImageRefs(m.metadata?.xhsNote).length > 0)
+    ));
+    if (!hasVisionTarget) return messages;
     throw new Error('识图 API 已开启，但 URL、Key 或 Model 尚未填写完整');
   }
 
@@ -190,6 +196,23 @@ export async function materializeVisionDescriptions(
       if(!descriptions.length){prepared.push(message);continue;}
       const metadata={...message.metadata,visionDescription:descriptions.join('\n'),visionRecognizedAt:Date.now(),visionModel:config.model.trim()};
       await DB.updateMessageMetadata(message.id,prev=>({...prev,...metadata}));prepared.push({...message,metadata});continue;
+    }
+    if (message.type === 'xhs_card') {
+      const refs = getXhsCardImageRefs(message.metadata?.xhsNote);
+      if (!refs.length || readVisionDescription(message)) { prepared.push(message); continue; }
+      const descriptions: string[] = [];
+      for (const [index, ref] of refs.entries()) {
+        try {
+          const description = descriptionByImage.get(ref) || await describeImageWithVisionApi(ref, config, meta);
+          descriptionByImage.set(ref, description);
+          descriptions.push(`配图 ${index + 1}：${description}`);
+        } catch { /* 单张识图失败跳过，继续处理其余图 */ }
+      }
+      if (!descriptions.length) { prepared.push(message); continue; }
+      const metadata = { ...message.metadata, visionDescription: descriptions.join('\n'), visionRecognizedAt: Date.now(), visionModel: config.model.trim() };
+      await DB.updateMessageMetadata(message.id, prev => ({ ...prev, ...metadata }));
+      prepared.push({ ...message, metadata });
+      continue;
     }
     if (message.type !== 'image') {
       prepared.push(message);

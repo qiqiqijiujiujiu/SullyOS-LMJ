@@ -47,6 +47,7 @@ import TheaterPlayer from '../components/schedule/TheaterPlayer';
 import { buildSARMemoryBoundaryInstruction, formatMessageWithTime, normalizeMessageContent } from '../utils/messageFormat';
 import { getRoomLabel } from '../utils/memoryPalace/types';
 import { XhsMcpClient, extractNotesFromMcpData, normalizeXhsLiteDetail } from '../utils/xhsMcpClient';
+import { fetchAndCompressXhsImages } from '../utils/xhsCardImages';
 import { extractWebpageContent, detectFirstUrl, detectXhsShortUrl, extractXhsShareTitle, isXhsUrl, extractXhsNoteLink, expandShortUrl, type ExtractedWebpage } from '../utils/webpageExtractor';
 import { isVideoShareUrl, parseVideoShareUrl } from '../utils/videoParser';
 import { isDevDebugAvailable } from '../utils/devDebug';
@@ -1905,6 +1906,16 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                                 // 抓到的字段补全基础卡；id/标题/token 保底，标题优先文案标题（更完整可读）。
                                 note = { ...note, ...fetched, noteId: fetched.noteId || note.noteId, title: titleFromText || fetched.title || note.title, xsecToken: fetched.xsecToken || xsecToken,
                                     url: sourceLink?.url || fetched.url, xsecSource: sourceLink?.xsecSource || fetched.xsecSource };
+                                // 顺手把帖子前 4 张图经同域代理拉回并压缩存进本地图片池，让角色能真正看到配图（失败不影响发文字卡）。
+                                const candidateUrls = Array.isArray(note.imageUrls) && note.imageUrls.length > 0
+                                    ? note.imageUrls
+                                    : (note.coverUrl ? [note.coverUrl] : []);
+                                if (candidateUrls.length > 0) {
+                                    const imageRefs = await fetchAndCompressXhsImages(candidateUrls, 4);
+                                    if (imageRefs.length > 0) {
+                                        note = { ...note, imageRefs };
+                                    }
+                                }
                             } else if (!result.success) {
                                 // 基础卡仍然可以发送，只提示详情读取失败，避免误以为整次分享失败。
                                 addToast(`小红书正文读取失败，已发送基础卡片。请尝试开启/关闭科学上网、切换 Wi‑Fi/流量，或检查 Lite 配置。${result.error ? `（${result.error}）` : ''}`, 'info');
@@ -2334,32 +2345,49 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     const [pendingTouch, setPendingTouch] = useState<string | null>(null);
     const [touchQueueCount, setTouchQueueCount] = useState(0);
     const touchQueueRef = useRef<string[]>([]);
+    const touchSendingRef = useRef(false);
 
     useEffect(() => {
         setTouchSpaceOpen(false);
         setPendingTouch(null);
         touchQueueRef.current = [];
+        touchSendingRef.current = false;
         setTouchQueueCount(0);
     }, [activeCharacterId]);
 
     const sendRealtimeTouch = useCallback(async (packet: string) => {
         if (!char || !packet.trim()) return;
+        const targetCharId = char.id;
         const trimmed = packet.trim();
-        await DB.saveMessage({
-            charId: char.id,
-            role: 'user',
-            type: 'text',
-            content: trimmed,
-        } as any);
-        const recent = await DB.getRecentMessagesByCharId(char.id, Math.max(200, visibleCountRef.current));
-        setMessages(recent);
-        triggerAI(recent);
+        touchSendingRef.current = true;
+        try {
+            await DB.saveMessage({
+                charId: targetCharId,
+                role: 'user',
+                type: 'text',
+                content: trimmed,
+            } as any);
+            const recent = await DB.getRecentMessagesByCharId(targetCharId, Math.max(200, visibleCountRef.current));
+            // 异步期间若用户已切换角色，只落库不串改当前会话界面也不误触发旧角色回复。
+            if (activeCharIdRef.current !== targetCharId) return;
+            setMessagesFromGen(recent);
+            triggerAI(recent);
+        } catch (err) {
+            console.warn('[TouchSpace] 实时触感发送失败:', err);
+            if (activeCharIdRef.current === targetCharId) {
+                touchQueueRef.current.unshift(trimmed);
+                setTouchQueueCount(touchQueueRef.current.length);
+                addToast('触感发送失败，已放回队列稍后重试', 'error');
+            }
+        } finally {
+            touchSendingRef.current = false;
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [char, triggerAI]);
+    }, [char, triggerAI, setMessagesFromGen, addToast]);
 
     const handleRealtimeTouchBatch = useCallback((packet: string) => {
         if (!char || !packet.trim()) return;
-        if (isTypingRef.current || instantChatPending) {
+        if (isTypingRef.current || instantChatPending || touchSendingRef.current) {
             touchQueueRef.current.push(packet);
             setTouchQueueCount(touchQueueRef.current.length);
             return;
@@ -2368,7 +2396,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     }, [char, instantChatPending, sendRealtimeTouch]);
 
     useEffect(() => {
-        if (isTyping || instantChatPending || !char || touchQueueRef.current.length === 0) return;
+        if (isTyping || instantChatPending || touchSendingRef.current || !char || touchQueueRef.current.length === 0) return;
         const merged = mergeTouchPackets(touchQueueRef.current.splice(0));
         setTouchQueueCount(0);
         if (merged) void sendRealtimeTouch(merged);
