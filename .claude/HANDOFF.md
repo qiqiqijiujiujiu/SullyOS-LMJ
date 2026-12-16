@@ -250,6 +250,67 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
 ---
 
+## ✅ 悬浮桌宠快捷聊天 + 安卓独立外壳 App「糯米机」（2026-12-16，全链路与安全加固均已真机验收）
+
+**网页端已合并进 `master`（`dd0eb576`）并部署到 `https://sully-os-psi-virid.vercel.app`；独立安卓外壳已推到 `https://github.com/lucenjiu-sketch/SullyOS-Pet-App`（`f2c3b6e`，GitHub Actions 自动编正式 Release APK 发到 `/releases`）。**
+分支 `feat/floating-pet-chat`、`fix_floating_pet_window`、`feat/floating-pet-stop-reply` **均留着没删，她没说要删。**
+
+### 已做完并真机验收通过的部分
+1. **独立安卓外壳 App（「糯米机」，原版 SullyOS 图标）**：
+   - 仓库：`https://github.com/lucenjiu-sketch/SullyOS-Pet-App`（本地目录在会话 scratch：`C:\Users\yulisa\.gemini\antigravity\brain\9b9da563-2c0e-4377-9bfe-832d6dd68a8e\scratch\SullyOS-Pet-App`）
+   - **正式 Release 签名（安全加固已完成）**：已删掉旧公开的 `app/sullyos-pet.jks` 与明文密码，改用新生成的 PKCS12 正式钥匙（原件备份在本地 `C:\Users\yulisa\.gemini\antigravity\brain\9b9da563-2c0e-4377-9bfe-832d6dd68a8e\scratch\release-secrets\sullyos-pet-release.jks`，4 条密钥已配进 GitHub Secrets：`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEY_ALIAS` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_PASSWORD`），`build-apk.yml` 已切为 `gradle assembleRelease --no-daemon` + 自动递增 `versionCode`。久已用云备份完成换签迁移，后续所有更新均可直接覆盖安装、不丢数据。
+   - **域名与权限白名单（`TrustedOrigin.kt`）**：主 WebView 与两个悬浮 WebView 全部锁定仅加载 `https://sully-os-psi-virid.vercel.app`；外部链接交系统浏览器打开；`@JavascriptInterface` 全量校验 `onTrustedPage` / `bubbleOnTrustedPage`；`onPermissionRequest` 仅对可信域名放行音视频权限。**注意**：主 WebView 的子 iframe 必须放行同源 `blob:`（`blob:https://sully-os-psi-virid.vercel.app/`）及 `about:srcdoc` / `about:blank`，否则桌面自制组件 `TemplateWidgetFrame` 会被拦截不显示（已修并验过）。
+   - **双悬浮窗视觉、贴边与切前台恢复**：
+     - `PetOverlayService.kt`：自由态窗口 `144dp × 172dp`、贴边态 `104dp × 172dp`（顶部预留透明余量防着陆弹跳切头顶，并校准 `layoutBubble()` 气泡位置）；
+     - 贴边窗口紧贴左右屏边，网页侧复用原版 `.pet-at.peek` 静态首帧（`data-peeking` 控制点触单次探头再缩回，不再循环乱动）；
+     - 切回 `MainActivity` 时同步发 `inputClosed` 收起聊天状态；切出桌面时 `onResume()` / `resumeTimers()` 唤醒 WebView，双击由原生直接亮出 `bubbleView` 并发送显式 `openChat`（不再依赖盲 toggle 或休眠 WebView 回调），切回 App 再出去双击打不开的问题已彻底修好并验过。
+   - **「刚截的图」严格匹配**：`ScreenshotReader.kt` 去掉兜底抓普通照片的 `fallbackUri`，仅匹配截图目录/文件名，找不到返回 `null`。
+   - **本地分块导出到手机「下载」目录**：`MainActivity.kt` 的 `ShellBridge` 新增 `beginFileExport` / `appendFileExportChunk` / `finishFileExport` / `abortFileExport`，经 `MediaStore.Downloads` 直接保存到手机下载目录并弹 Toast 提示。
+2. **SullyOS 网页端改动（5 个上游接线点，关键词 `FloatingPetChatView` / `AndroidPetShellSection` / `parseFloatingPetOverlayOptions` / `exportBlobViaPetShell` / `floatingPetReplySync` 可 grep）**：
+   - **全新文件（上游零冲突）**：`utils/floatingPetChat.ts`、`utils/floatingPetChat.test.ts`（6 passed）、`utils/floatingPetReplySync.ts`、`utils/floatingPetReplySync.test.ts`（5 passed）、`components/desktopPet/FloatingPetChatView.tsx`、`components/desktopPet/floatingPetChat.css`、`components/settings/AndroidPetShellSection.tsx`
+   - **既有文件接线点**：
+     - `App.tsx`：识别 `?overlay=pet` 挂载独立悬浮模式（支持 `&transparent=1` 与 `&native=pet|bubble` 双悬浮窗）
+     - `apps/DesktopPetApp.tsx`：右上角「更多」菜单加「悬浮快捷聊天 · 预览」
+     - `apps/Settings.tsx`：仅在检测到 `window.__SullyPetShellBridge`（安卓外壳内）时显示「安卓桌宠与更新」卡片，含开启/关闭悬浮桌宠、切换角色、触碰说话开关、以及「获取最新更新（注明仅更新网页、外壳更新需重装 APK）→ 立即刷新」
+     - `utils/shareExport.ts`：`shareOrDownloadBlob` / `shareOrDownloadFile` 优先走 `exportBlobViaPetShell`（2 MiB 分块直存手机 Downloads），浏览器与 Capacitor 原行为不变。
+     - `apps/Chat.tsx`：通过 `useCrossWindowReplySync` 与悬浮窗双向同步「正在输入…」状态与停止回复指令（含 `localStorage` 3 分钟超时兜底与停止墓碑防休眠漏消息），两边均可点停并自动刷新最新消息。
+3. **已知说明（久确认暂不需要处理）**：
+   - 安卓 WebView 外壳不支持 Chrome 浏览器自带 Push API，所以「主动消息 2.0」里浏览器推送显示不可用；如后续需要锁屏推送，可直接在主动消息 2.0 里配第三方推送（WxPusher / MeoW / Bark），久表示暂时还不用。
+
+---
+
+## ✅ 上游同步（`e56b4aff` → `04e7d51d`）：已完成（2026-12-16）
+
+**已合并进 `master`，久确认直接合入，线上生效。**
+分支 `sync/upstream-20261216` **留着没删，她没说要删。**
+
+- **上游范围**：46 个提交（随行桌宠 `DesktopPet` 与 v3.20 互动公告、空间管家 `SpaceManager`、悬浮球自定义样式、生活记录药盒顺延与修复、报错自检、桌面通知浮层隔离等）。
+- **冲突处理（仅 1 处）**：`utils/safeAreaApps.test.ts`（两边全保留：`ReadingRoom` + `DesktopPet` + `SpaceManager`）。其余重叠文件均自动合并，外部 API 翻译 / 六开关 / 共读室 / AI 生图 / 触感空间 / 颜文字 / 小红书读图 / 网易云发现与评论接线点均核对完好。
+- **验证**：`pnpm install --frozen-lockfile` 通过（上游新增 `gifenc` / `gifuct-js`），核心 10 个测试文件 **164 passed**，`NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过（`Static cache: 54 shell files (6.4 MiB), 1987 versioned resources`）。
+
+---
+
+## ✅ 外部 API 翻译支持三种显示样式（含气泡内展开与点击切换）：已做完（2026-12-15）
+
+**已合并进 `master`，久真机验过并点头合入，线上生效。**
+分支 `sulleyos_api_translation_bubble_style` **留着没删，她没说要删。**
+
+### 她拍板的要点
+- **方案 A（拆成两层）**：「聊天设置 → 翻译与语音 → 消息翻译」拆成「翻译方式（角色自带双语 / 外部 API 翻译）」+「译文显示（点击切换 / 同时展开 / 外挂字幕）」，两种方式共用全部三种样式。
+- **点击切换默认保持原文**：外部 API 翻译选「点击切换」时，长按气泡点「翻译这轮」翻完后保持原文，翻好的气泡右下角出现「翻译」按钮，点一下切译文、再点切回原文。
+- **兼容与补齐**：复用既有 `chat_translate_style_${charId}` 存 `'external'`（外挂字幕）/ `'external_bubble'`（气泡内同时展开）/ `'external_collapsed'`（气泡内点击切换），不新增 localStorage 键，不影响备份迁移；旧角色选过 `'external'` 自动对应「外部 API + 外挂字幕」；顺手补齐外部 API 外挂字幕下的「字幕设置与预览」入口。
+
+### 改动清单（均在既有外部翻译改动点内，关键词 `isExternalTranslationStyle` / `isSubtitleTranslationStyle` / `external_bubble` 可 grep）
+- `utils/chatTranslationStyle.ts`：扩展 `ChatTranslationStyle`（`external_bubble` / `external_collapsed`），新增 `isExternalTranslationStyle`、`isSubtitleTranslationStyle`、`splitChatTranslationMode`、`composeChatTranslationMode`
+- `components/chat/TranslationStylePicker.tsx`：拆成「翻译方式」与「译文显示」两组单选
+- `components/chat/ChatModals.tsx`：外挂字幕入口改为 `isSubtitleTranslationStyle(translationStyle, !!translationExpanded)`
+- `apps/Chat.tsx`：`ChatSubtitleLayer` 开关与长按菜单 `onTranslateTurn` 改用新 helper
+- `components/chat/MessageItem.tsx`：外部 API 译文接入 `showExternalBubble`（复用气泡内分隔线排版）与 `showExternalCollapsed`（复用气泡内右下角「翻译/原文」切换）
+- `utils/chatTurnTranslation.test.ts`：新增 4 条单测覆盖三种样式归一化、不注入双语提示词、字幕开关与两层组合
+- **验证**：`chatTurnTranslation` / `chatTranslationBackup` / `reportedIssuesRegression.wiring` / `independentUserImport` **51 passed**，`NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过（`Static cache: 49 shell files (6.2 MiB), 1590 versioned resources`）。
+
+---
+
 ## ✅ 音乐 App「发现」页 + 歌曲评论区 + 乐评转发卡片：已做完（2026-12-13）
 
 **已合并进 `master`，久真机验过，线上生效。**
@@ -268,16 +329,43 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
 ---
 
-## ⏳ 共读室写入记忆后发送私聊居中纪念小卡片：已推送分支，待真机验收（2026-12-13）
+## ✅ 私聊小红书卡片支持读图（最多 4 张压缩图 + 活跃窗口省 token + 5 天自动清理）：已做完（2026-12-14）
 
-**分支 `feat/reading-room-chat-card`（从最新 `origin/master` `c6b59854` 开出）已推送，待久真机验收后再决定是否合入 `master`。**
+**已合并进 `master`（`ac8b458d`），久真机验过并点头合入，线上生效。**
+分支 `feat/xhs-card-images` **留着没删，她没说要删。**
 
 ### 她拍板的要点
-- **居中藏书票风格**：写入记忆宫殿/神经链接成功后，按预览页开关自动发一张居中纪念小卡片到对应角色的私聊窗口（复古米纸渐变 + 内嵌书页框 + 右上角燕尾书签丝带 + 书名/章节 + 借书卡虚线 + 极简一句话 + 右下朱砂小方印「共读」）。
+- **样式 A（收在小红书卡片内，最多 4 张）**：配了小红书 Lite / MCP 时，发链接顺手通过同域代理（`/api/imagegen/proxy?xhs=1&url=...`，复用 `api/imagegen/proxy.ts` 以遵守 Vercel Hobby 最多 12 个 Serverless Functions 上限）抓取帖子前 4 张图，按私聊标准压缩到最长边 600px JPEG 存入本地图片池（`blobref:`），存进 `xhsNote.imageRefs`。
+- **卡片展示**：1～4 张图在卡片顶部以单图/2栏/1+2/2×2 拼图展示，点图可全屏查看并切图（`createPortal` 挂 `document.body`），卡片下方照旧点击跳原帖；抓图失败自动退回原封面/纯文字卡片，不阻塞发送。
+- **省 token 与空间策略**：发给对话模型时，仅在距上下文末尾 6 条内（约 3 个来回）附带压缩图片；聊远后自动只发文字摘要；开启独立识图时自动走 `visionApi` 并缓存 `visionDescription`。启动数据加载完成后后台静默清理超过 5 天的小红书卡片缓存图并回收无引用 blob，保留卡片文字与原帖链接。
+
+### 改动清单（6 个上游接线点，关键词 `xhsCardImages` / `XhsCardMedia` 可 grep）
+- **全新文件（上游零冲突）**：`utils/xhsCardImages.ts`、`utils/xhsCardImages.test.ts`、`components/chat/XhsCardMedia.tsx`
+- **既有个人文件复用（上游零冲突）**：`api/imagegen/proxy.ts`、`netlify/functions/imagegen-proxy.ts`（新增 `GET ?xhs=1&url=...` 分支，**注意 Vercel Hobby 免费版 `api/` 最多 12 个文件，目前已 12/12 占满，切勿再新建 `api/` 下的第 13 个函数文件**）
+- **既有上游文件接线点**：
+  - `utils/xhsMcpClient.ts`（`normalizeNote` 多保留 `imageUrls`）
+  - `apps/Chat.tsx`（小红书 Lite 抓详情后调 `fetchAndCompressXhsImages` 写入 `note.imageRefs`）
+  - `components/chat/MessageItem.tsx`（`xhs_card` 顶部替换为 `<XhsCardMedia />` + memo 比对 `imageRefs?.length`）
+  - `utils/chatPrompts.ts`（`xhs_card` 在活跃窗口内附带 `image_url`，开识图时拼 `visionDescription`；识图全失败时补「配图描述暂不可用，请不要猜测」）
+  - `utils/messageFormat.ts`（无正文但已有配图/识图描述的 `xhs_card`，提示改为结合配图回应，不再说「正文/图片没抓到」）
+  - `utils/visionApi.ts`（独立识图配置检查与执行均纳入带 `imageRefs` 的 `xhs_card`）
+  - `context/OSContext.tsx`（启动加载完成后静默调用 `cleanupExpiredXhsCardImages({ days: 5 })`）
+- **后续加固（`fix/xhs-vision-and-touch-guards` → `master` `298e1d5e`，分支留着没删）**：同步修掉上述小红书纯图提示与识图检查，并加固了触感空间 `apps/Chat.tsx` 实时发送的同步锁 `touchSendingRef`、切角色防串（`activeCharIdRef` + `setMessagesFromGen`）、落库失败回队提示，以及 `TouchSpaceOverlay.tsx` WebGL `LINK_STATUS` 检查与独立 2D 备用画布降级。
+- **验证**：`xhsCardImages` / `messageFormat.cards` / `chatShareLinks` / `touchSpaceTranslate` **26 passed**，`NODE_OPTIONS="--max-old-space-size=3072" npx vite build` 通过（`Static cache: 49 shell files (6.2 MiB), 1590 versioned resources`）。
+
+---
+
+## ✅ 共读室写入记忆后发送私聊居中纪念小卡片：已做完（2026-12-13）
+
+**已合并进 `master`（`e2ed2c07`），久真机验过并点头合入，线上生效。**
+分支 `feat/reading-room-chat-card` **留着没删，她没说要删。**
+
+### 她拍板的要点
+- **居中精装手账书本风格**：写入记忆宫殿/神经链接成功后，按预览页开关自动发一张居中纪念小卡片到对应角色的私聊窗口（暖焦糖燕麦硬壳书封 + 左侧书脊竖排 `B O O K   N O T E` + 奶油纸翻页厚度与书脊阴影 + 右上燕尾书签与四角星 + 衬线大号日期 + 楷体书名与靠左短粗杠 + 每行带浅虚线的宋体极简概括）。
 - **零额外请求、极简文案**：提取记忆卡片时顺带由副 LLM 生成一句 20～55 字的 `chatCardSummary`（兼容旧版裸数组返回与纯手写兜底），在预览页底部可开关、可直接改字；发进私聊不自动触发角色回复，也不随「撤销归档」删掉。
 
 ### 改动清单（3 个上游接线点，关键词 `reading_card` / `ReadingRoomCard` 可 grep）
-- **全新文件（上游零冲突）**：`components/chat/ReadingRoomCard.tsx`
+- **全新文件（上游零冲突）**：`components/chat/ReadingRoomCard.tsx`、`components/chat/ReadingRoomCard.css`
 - **共读室自身文件**：`features/readingRoom/archive.ts`、`features/readingRoom/ReadingArchiveReview.tsx`、`features/readingRoom/ReadingRoomSettings.tsx`、`apps/ReadingRoomApp.tsx`、`utils/readingRoomArchive.test.ts`
 - **既有上游文件接线点**：
   - `types.ts`（`MessageType` 加 `'reading_card'`）

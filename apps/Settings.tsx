@@ -18,6 +18,8 @@ import { settingsShortcutSection } from '../utils/floatingSettings';
 import { FloatingSettingsContext, requestSettingsFocus, useSettingsFocus } from '../utils/settingsNavigation';
 import ApiPresetGroups from '../components/settings/ApiPresetGroups';
 import ImageGenSettingsSection from '../components/settings/ImageGenSettingsSection';
+import AndroidPetShellSection from '../components/settings/AndroidPetShellSection';
+import { getAndroidPetShellBridge } from '../utils/floatingPetChat';
 import ApiSlotEditor from '../components/settings/ApiSlotEditor';
 import VoiceProviderCards from '../components/settings/VoiceProviderCards';
 import VoicePromptEditor from '../components/settings/VoicePromptEditor';
@@ -110,7 +112,7 @@ import {
 } from '../utils/avatarModelBackup';
 import { normalizeApiBaseUrl, normalizeApiCredential, normalizeApiModel } from '../utils/apiConfigNormalize';
 import { configFromPreset, findActivePresetId, presetDiffersFromConfig, type PresetSwitchPatch } from '../utils/apiPresetSwitch';
-import type { APIConfig, TtsProvider, SttProvider } from '../types';
+import type { APIConfig, CharacterProfile, TtsProvider, SttProvider } from '../types';
 import { AppID } from '../types';
 import { appShortcutLaunch } from '../utils/appShortcutLaunch';
 import {
@@ -1913,6 +1915,7 @@ const Settings: React.FC = () => {
       let restored = 0;
       let skipped = 0;
       let restoredBytes = 0;
+      const restoredModels = new Map<string, Pick<CharacterProfile, 'videoAvatar' | 'videoAvatarWardrobe'>>();
       try {
           for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
               const file = files[fileIndex];
@@ -1921,13 +1924,12 @@ const Settings: React.FC = () => {
                       ...progress,
                       label: files.length > 1 ? `[${fileIndex + 1}/${files.length}] ${progress.label}` : progress.label,
                   });
+              }, (character, model) => {
+                  restored++;
+                  restoredBytes += model.byteLength;
+                  restoredModels.set(character.id, { videoAvatar: character.videoAvatar, videoAvatarWardrobe: character.videoAvatarWardrobe });
               });
-              restored += result.restored;
               skipped += result.skipped;
-              restoredBytes += result.restoredBytes;
-              for (const model of result.models) {
-                  updateCharacter(model.characterId, { videoAvatar: model.config });
-              }
           }
           await refreshAvatarModelInventory();
           addToast(
@@ -1941,6 +1943,7 @@ const Settings: React.FC = () => {
           showError('模型备份导入失败', details);
           addToast(restored > 0 ? `已恢复 ${restored} 个模型后中断` : '模型备份导入失败', 'error');
       } finally {
+          for (const [id, models] of restoredModels) updateCharacter(id, models);
           setAvatarModelBackupBusy(false);
           setAvatarModelBackupProgress(null);
           if (avatarModelBackupInputRef.current) avatarModelBackupInputRef.current.value = '';
@@ -3000,6 +3003,14 @@ const Settings: React.FC = () => {
               </div>
             )}
             </SettingsTabs>
+        </SettingsSection>}
+
+        {/* 安卓悬浮桌宠外壳控制与更新（仅在安卓外壳 App 内显示） */}
+        {(!entry || section === 'api') && getAndroidPetShellBridge() && <SettingsSection
+            title="安卓桌宠与更新"
+            badge={<span className="text-[9px] bg-sky-100 text-sky-700 px-1.5 py-0.5 rounded-full font-bold shrink-0">App 外壳</span>}
+        >
+            <AndroidPetShellSection characters={characters} addToast={addToast} />
         </SettingsSection>}
 
         {/* AI 生图 — OpenAI 兼容 + NovelAI 原生，独立于对话预设 */}

@@ -1,4 +1,5 @@
 import ContractCardMessage from './ContractCardMessage';
+import { MessageReplyQuote } from './MessageReplyQuote';
 import { renderContent } from './renderChatText';
 import { ChatLocationPin } from './ChatLocationPin';
 import { SullyHelpCard } from './SullyHelpCard';
@@ -13,6 +14,9 @@ import ChatAvatarTimestamp, { AVATAR_TIMESTAMP_HEIGHT, ChatDayDivider } from './
 import GroupTopicDate from './GroupTopicDate';
 import type { ChatSendPhase } from '../../utils/chatSendProgress';
 import { createPortal } from 'react-dom';
+const PetChatCard=React.lazy(()=>import("../desktopPet/PetChatCard"));
+import StickerDeliveryCard from '../desktopPet/StickerDeliveryCard';
+import { stickerCard } from '../../utils/desktopPet/stickerCard';
 const AivenFishSaleReceipt = React.lazy(() => import('../../apps/vrWorld/AivenFishSaleReceipt').then(module => ({ default: module.AivenFishSaleReceipt })));
 import { Message, ChatTheme, type OSTheme } from '../../types';
 import { phoneFieldToText } from '../../utils/phoneEvidence';
@@ -47,7 +51,7 @@ export type {ThinkingChainStyleId,ThinkingChainStyleSpec} from '../../utils/psyc
 import {ChatCardSurface} from './ChatCardSurface';
 import {FriendFeedNote} from './FriendFeedNote';
 import { ChatTranslationText } from './ChatSubtitleLayer';
-import type { ChatTranslationStyle } from '../../utils/chatTranslationStyle';
+import { isExternalTranslationStyle, type ChatTranslationStyle } from '../../utils/chatTranslationStyle';
 import FriendFeedShareCard from './FriendFeedShareCard';
 import ThinkingActionsMenu from './ThinkingActionsMenu';
 import { readThinkingTranslation, thinkingTranslationPairs, type ThinkingTranslation } from '../../utils/thinkingTranslation';
@@ -3078,9 +3082,12 @@ const MessageItem = React.memo(({
 
     // --- Score Card Rendering (Songwriting & Quiz) ---
     if (m.type === 'score_card') {
+        const pack = stickerCard(m);
+        if (pack) return commonLayout(<div {...interactionProps}><StickerDeliveryCard card={pack}/></div>);
         let scoreData: any = null;
         try { scoreData = m.metadata?.scoreCard || JSON.parse(m.content); } catch {}
 
+        if(scoreData?.type==='pet_postcard'||scoreData?.type==='pet_view_card')return commonLayout(<React.Suspense fallback="正在展开卡片…"><PetChatCard data={scoreData}/></React.Suspense>);
         if (scoreData?.type === 'lifesim_reset_card') {
             return commonLayout(<LifeSimResetCardView card={scoreData} />);
         }
@@ -3501,16 +3508,23 @@ const MessageItem = React.memo(({
     const langBContent = hasBilingual ? stripJunk(effectiveRawContent.substring(bilingualIdx + '%%BILINGUAL%%'.length)) : '';
 
     // Display: 默认点击切换；可选“直接展开”时，上方原文 + 下方译文同时显示。
-    const showExpandedTranslation = Boolean(translationEnabled && translationExpanded && hasBilingual && langBContent);
-    // 外部 API 整轮翻译：译文存在 metadata，不走 %%BILINGUAL%%，也不参与「点击切换原文/译文」。
-    const externalTranslation = translationStyle === 'external'
+    const isExternalStyle = isExternalTranslationStyle(translationStyle);
+    const showExpandedTranslation = Boolean(translationEnabled && !isExternalStyle && translationExpanded && hasBilingual && langBContent);
+    // 外部 API 整轮翻译：译文存在 metadata，不走 %%BILINGUAL%%；支持外挂字幕、气泡内同时展开、气泡内点击切换。
+    const externalTranslation = isExternalStyle
         ? readTurnTranslation(m.content, m.metadata?.turnTranslation) : undefined;
     const showExternalSubtitle = Boolean(translationEnabled && translationStyle === 'external' && externalTranslation);
+    const showExternalBubble = Boolean(translationEnabled && translationStyle === 'external_bubble' && externalTranslation);
+    const showExternalCollapsed = Boolean(translationEnabled && translationStyle === 'external_collapsed' && externalTranslation);
     const displayContent = userVoice ? '' : showExpandedTranslation
         ? langAContent
-        : (isShowingTarget && langBContent) ? langBContent : langAContent;
-    const showTranslateButton = translationEnabled && translationStyle !== 'external'
-        && !showExpandedTranslation && hasBilingual && langBContent;
+        : showExternalCollapsed
+            ? (isShowingTarget ? externalTranslation! : langAContent)
+            : (!isExternalStyle && isShowingTarget && langBContent) ? langBContent : langAContent;
+    const showTranslateButton = Boolean(
+        showExternalCollapsed
+        || (translationEnabled && !isExternalStyle && !showExpandedTranslation && hasBilingual && langBContent)
+    );
 
     // Check if raw content has a <语音> tag (voice-only message that hasn't been TTS'd yet).
     // 未闭合的开标签也算 (历史坏数据: 语音块曾被 chunkText 切碎, 开标签落单) —
@@ -3627,10 +3641,7 @@ const MessageItem = React.memo(({
 
             {/* Layer 3: Reply/Quote Block */}
             {m.replyTo && (
-                <div className="relative z-10 mb-1 text-[10px] bg-black/5 p-1.5 rounded-md border-l-2 border-current opacity-60 flex flex-col gap-0.5 max-w-full overflow-hidden">
-                    <span className="font-bold opacity-90 truncate">{m.replyTo.name}</span>
-                    <span className="truncate italic">"{replyPreview.length > 10 ? replyPreview.slice(0, 10) + '...' : replyPreview}"</span>
-                </div>
+                <MessageReplyQuote name={m.replyTo.name} text={replyPreview.length > 10 ? replyPreview.slice(0, 10) + '...' : replyPreview} />
             )}
 
             {/* 触感空间：<touch> 段折叠为「👆 笔数」标签，点击展开查看翻译原文 */}
@@ -3665,6 +3676,12 @@ const MessageItem = React.memo(({
                     <div className="mt-2.5 pt-2 border-t border-current/15">
                         <div className="mb-1 text-[9px] font-bold tracking-[0.16em] opacity-40 select-none">翻译</div>
                         {renderContent(langBContent)}
+                    </div>
+                )}
+                {showExternalBubble && (
+                    <div className="mt-2.5 pt-2 border-t border-current/15">
+                        <div className="mb-1 text-[9px] font-bold tracking-[0.16em] opacity-40 select-none">翻译</div>
+                        {renderContent(externalTranslation!)}
                     </div>
                 )}
             </ChatTranslationText>
@@ -3892,6 +3909,8 @@ const MessageItem = React.memo(({
 }, (prev, next) => {
     return prev.msg.id === next.msg.id &&
            prev.msg.content === next.msg.content &&
+           prev.msg.metadata?.scoreCard?.received === next.msg.metadata?.scoreCard?.received &&
+           prev.msg.metadata?.scoreCard?.items?.[0]?.url === next.msg.metadata?.scoreCard?.items?.[0]?.url &&
            // 可交互卡片的状态活在 metadata 里（生活记录卡确认/否决、转账卡收退款）。
            // 这里不深比整个 metadata（可能含大对象），只盯这几个会改变渲染的状态位——
            // 否则用户点了「确认」，DB 已更新、消息已重载，卡片却因 memo 判等而纹丝不动。
