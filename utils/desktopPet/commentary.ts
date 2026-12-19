@@ -5,9 +5,11 @@ import {pickDialogueApi,resolveDialogueApi} from '../characterApi';
 import {canCharSeeUserListening} from '../context';
 import {loadMusicPlaybackSnapshot} from '../../context/MusicContext';
 import {safeFetchJson,extractJson} from '../safeApi';
+import {MIN_FIXED_OUTPUT_TOKENS} from '../outputLimit';
 import {readAssistantMessage,splitInlineThinking} from '../assistantThinking';
 import {nowInTimeZone,resolveCharTimeZone} from '../timezone';
 import {isPetMotion,type PetState,type Line,type Motion} from './state';
+import {isSelfPet} from './self';
 
 export const appLabel=(id:AppID)=>INSTALLED_APPS.find(app=>app.id===id)?.name || '桌面';
 export function cleanSummary(value:string){
@@ -18,7 +20,7 @@ export function blocked(app:AppID,state:Pick<PetState,'muted'>,locked=false,doc=
     return passwordShown || locked || doc.hidden || state.muted.includes(app) || !!doc.querySelector('dialog[open], [data-app-lock-screen], [data-pet-private], input[type=password]:focus, [autocomplete=one-time-code]:focus');
 }
 export function screenSummary(app:AppID,state:PetState,chars:CharacterProfile[],activeName:string,entered:number){
-    if(blocked(app,state))return null;
+    if(chars.some(c=>isSelfPet(c.id))||blocked(app,state))return null;
     const time=new Date(),music=loadMusicPlaybackSnapshot();
     const label=appLabel(app);
     // Only app-authored semantic labels can leave this view. Never traverse form or chat text.
@@ -48,7 +50,7 @@ import {readSlot} from './preset';
 export {readSlot,saveSlot} from './preset';
 export function effectivePetApi(slot:Slot|null,presets:ApiPreset[],global:APIConfig,char:CharacterProfile){
     const preset=slot?.presetId && presets.find(p=>p.id===slot.presetId);
-    return resolveDialogueApi(global,char,preset?pickDialogueApi(preset.config):slot?.config);
+    return resolveDialogueApi(global,isSelfPet(char.id)?undefined:char,preset?pickDialogueApi(preset.config):slot?.config);
 }
 export function parseLines(raw:string,chars:Pick<CharacterProfile,'id'|'name'>[]):Line[]{
     const body=splitInlineThinking(raw).content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,'');
@@ -69,6 +71,8 @@ export function parseLines(raw:string,chars:Pick<CharacterProfile,'id'|'name'>[]
 }
 export async function petDialogueContext(lead:CharacterProfile,user:UserProfile,signal:AbortSignal,realtimeConfig:RealtimeConfig|undefined,
     rules:string,scene:string,caption:string,recallQueryHint:string){
+    // 自己没有绑定私聊。只使用工坊或来信提供的素材，不进入角色上下文、记忆和世界书管线。
+    if(isSelfPet(lead.id))return [{role:'system',content:rules+'\n'+scene},{role:'user',content:caption}];
     const {loadCharacterContextRange}=await import('../chatContextRange');
     const {buildChatRequestPayload}=await import('../chatRequestPayload');
     const [range,groups,emojis,categories]=await Promise.all([loadCharacterContextRange(lead),DB.getGroups(),DB.getEmojis(),DB.getEmojiCategories()]);
@@ -82,6 +86,7 @@ export async function petDialogueContext(lead:CharacterProfile,user:UserProfile,
 }
 
 export async function comment(lead:CharacterProfile,user:UserProfile,api:APIConfig,presets:ApiPreset[],view:{text:string;image?:string},valid:()=>boolean,signal:AbortSignal,realtimeConfig?:RealtimeConfig,automatic=false){
+    if(isSelfPet(lead.id))throw Error('自己的桌宠不能借眼看屏幕');
     const config=effectivePetApi(await readSlot(),presets,api,lead);
     if(!config.baseUrl || !config.model)throw Error('请先配置对话 API');
     const meta={appId:AppID.DesktopPet,appName:'随行桌宠',charId:lead.id,charName:lead.name,purpose:'桌宠界面吐槽'};
@@ -109,7 +114,9 @@ export async function comment(lead:CharacterProfile,user:UserProfile,api:APIConf
     if(!valid())throw Error('页面已变化');
     const data=await safeFetchJson(config.baseUrl.replace(/\/+$/,'')+'/chat/completions',{
         method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.apiKey},signal,
-        body:JSON.stringify({model:config.model,messages,stream:!!config.stream,max_tokens:500}),
+        // 上限写死、用户调不了；不低于 MIN_FIXED_OUTPUT_TOKENS，给带思考的模型留余地，短评长短靠提示词约束
+        __sullyFixedOutputLimit:true,
+        body:JSON.stringify({model:config.model,messages,stream:!!config.stream,max_tokens:MIN_FIXED_OUTPUT_TOKENS}),
     },0,60000,meta);
     const lines=parseLines(readAssistantMessage(data?.choices?.[0]?.message).content,[lead]).slice(0,1);
     if(!lines.length)throw Error('没有收到角色的短评');

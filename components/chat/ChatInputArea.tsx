@@ -6,7 +6,7 @@ import EmojiImage from './EmojiImage';
 import KaomojiPanel from './KaomojiPanel';
 import { insertTextAtCursor } from '../../utils/kaomojiStore';
 import ChatCamera from './ChatCamera';
-import ChatVoiceInput from './ChatVoiceInput';
+import ChatVoiceInput, { VoiceInputIcon } from './ChatVoiceInput';
 import { Microphone } from '@phosphor-icons/react';
 import type { APIConfig } from '../../types';
 import React, { useRef, useState, useEffect, useMemo } from 'react';
@@ -14,6 +14,7 @@ import { ShareNetwork, Trash, Plus, Smiley, PaperPlaneTilt, Lightning, Money, Bo
 import { CharacterProfile, ChatTheme, EmojiCategory, Emoji } from '../../types';
 import { PRESET_THEMES } from './ChatConstants';
 import TokenImg from '../os/TokenImg';
+import OverflowRow from '../os/OverflowRow';
 import { AcnhActionTile } from '../os/acnhIcons';
 import { isIOSStandaloneWebApp } from '../../utils/iosStandalone';
 import { trackEvent } from '../../utils/analytics';
@@ -500,7 +501,7 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
         : isDiscordStyle
           ? 'bg-slate-950 border-b border-white/10'
           : 'bg-white border-b border-slate-100';
-    const panelTopBarClass = 'h-10 min-w-0 flex-1 flex items-center px-2 gap-2 overflow-x-auto no-scrollbar';
+    const panelTopBarClass = 'h-10 flex items-center px-2 gap-2 overflow-x-auto no-scrollbar';
     const inactiveCategoryClass = isPixelStyle
         ? 'bg-[#f3e7d6] text-[#8f674a] border border-[#8f674a]/30'
         : isDiscordStyle
@@ -862,7 +863,7 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                         />
                         {!compactHome && onToggleVoice && !voiceInMenuOnly && <button type="button" aria-label="语音输入" aria-haspopup="dialog" aria-expanded={showPanel === 'voice'} onClick={onToggleVoice}
                             className={`sully-chat-voice-button shrink-0 grid place-items-center w-9 h-9 rounded-full ${showPanel === 'voice' ? 'text-primary' : isPixelStyle ? 'text-[#8f674a]' : 'text-slate-400 hover:text-primary'}`}>
-                            <Microphone aria-hidden size={22} weight="regular" />
+                            <VoiceInputIcon size="min(1.5rem, 32 * var(--halo-u, 1px))" color="var(--halo-input-icon, var(--halo-ink, currentColor))" />
                         </button>}
                         <button hidden={compactHome} aria-label="表情包面板" onClick={() => setShowPanel(showPanel === 'emojis' ? 'none' : 'emojis')} className={`sully-chat-emoji-button p-2 shrink-0 ${isDiscordStyle ? 'text-slate-400 hover:text-sky-300' : isPixelStyle ? 'text-[#8f674a] hover:text-[#a16207]' : 'text-slate-400 hover:text-primary'}`}>
                             <Smiley className="w-6 h-6" weight="regular" />
@@ -909,7 +910,7 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                             <div className={`sully-chat-emoji-categories relative flex shrink-0 ${panelTopBarSurfaceClass}`} style={{ backgroundColor: 'inherit' }}>
                                 {/* touch-action: pan-x —— 显式告诉浏览器"从分组 chip 上起手的触摸就是横向滚动"，
                                     防止 chip 的长按/点击手势让部分浏览器犹豫而吞掉滑动（分组多时滑不到末尾的 +） */}
-                                <div className={panelTopBarClass} style={{ touchAction: 'pan-x' }}>
+                                <OverflowRow className={panelTopBarClass} wrapperClassName="min-w-0 flex-1" arrowClassName={isDiscordStyle ? 'text-white/70' : undefined} style={{ touchAction: 'pan-x' }}>
                                     <button
                                         type="button"
                                         onClick={() => {
@@ -944,7 +945,7 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                                         </button>
                                     ))}
                                     <button onClick={() => onPanelAction('add-category')} className={categoryAddButtonClass}>+</button>
-                                </div>
+                                </OverflowRow>
                                 {(emojiSelectionMode || (kaomojiTabActive && kaomojiManageMode)) ? (
                                     <div
                                         className={`absolute inset-0 z-10 flex items-center justify-end px-3 ${

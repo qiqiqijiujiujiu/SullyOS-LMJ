@@ -250,10 +250,109 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
 ---
 
+## ✅ 私聊行内彩色字 + 实时信息使用指引/六项一键开关 + 顶栏聊天记录搜索：已做完（2026-12-18 ~ 12-19）
+
+**已合并进 `master`，久真机验过，线上生效。**
+分支 `sullyos_colored_text_rendering` **留着没删，她没说要删。**
+
+### 1. 私聊一句话内多色文字渲染（`837a067d`、`55d3f76a`）
+- **她拍板的要点**：选方案 A（不加提示词开关，前端直接认标记，提示词由她自己贴进角色卡 / 世界书 / 预设）。
+- **语法与渲染**：支持 `[color=#色值]文字[/color]` 与标准 CSS 英文色名，容错大小写、全角括号/等号/冒号/斜杠、引号、空格、漏闭合与非法色值；支持一句话混多种颜色、跨换行变色、与粗斜体叠用，以及 `[color=...](小声说)[/color]` 不被 markdown 链接正则误吞；行内代码与代码块保持原样。
+- **白框美化兼容（`55d3f76a`）**：她真机测 Gemini 白框美化时发现用户气泡被 `.sully-bubble-user * { color: ... !important }` 压回黑色，经她确认后在 `ColoredTextSpan` 里用 `el.style.setProperty('color', color, 'important')` 提高行内优先级，兼容各类社区美化。
+- **非气泡路径剥除**：通知横幅、外部整轮翻译、三家 TTS 朗读、引用预览、长按复制、空消息判空均自动剥除 `[color=...]` 只留纯文字。
+- **改动清单**（关键词 `stripColoredTextTags` / `parseColoredTextSegments` 可 grep）：
+  - **全新文件**：`utils/coloredText.ts`、`utils/coloredText.test.ts`
+  - **既有文件接线点**：`components/chat/renderChatText.tsx`、`utils/sanitize.ts`、`utils/chatParser.ts`、`utils/chatTurnTranslation.ts`、`utils/ttsRouter.ts`、`components/chat/MessageItem.tsx`、`apps/Chat.tsx`
+- **验证**：`coloredText` / `sanitize` / `chatTurnTranslation` **121 passed**，`vite build` 通过（`Static cache: 54 shell files (6.5 MiB), 2067 versioned resources`）。
+
+### 2. 「实时信息使用指引」开关 + 角色扮演规范六项一键总开关（`f1bd9864`）
+- **新增第 7 个角色扮演开关**（`rpWorldUsageEnabled`，默认开启，按角色分别记住，随角色卡分享剥离、随备份保留）：控制 `utils/realtimeWorldCore.ts` 末尾的 `### 【如何使用这些信息】` 3 条话术；关掉后时间、节日、天气与热点数据照常注入。私聊与本地离开主动消息同步生效（云端 Worker 定时消息侧未同步改动，已提前告知久）。
+- **一键总开关**：在「角色扮演规范」顶部新增「一键开关（以下 6 项）」，统一切换 `style` / `emotion` / `listening` / `self` / `antiFiller` / `worldUsage`（任一项开着则一键全关，全关时一键全开）；下面 6 项仍可单独开关；**「线上聊天状态」独立放在最下方，不受一键开关影响**。
+- **改动清单**（关键词 `rpWorldUsageEnabled` / `buildRpBatchTogglePatch` 可 grep）：
+  - `types.ts`、`utils/characterCard.ts`、`utils/rpPromptToggles.ts`、`utils/realtimeWorldCore.ts`、`utils/realtimeContext.ts`、`utils/chatPrompts.ts`、`utils/awayMessage.ts`、`apps/Chat.tsx`、`components/chat/ChatModals.tsx`、`utils/promptToggleBackupCompat.test.ts`
+- **验证**：`promptToggleBackupCompat` / `realtimeWorldCore` / `datePrompts` **78 passed**，`vite build` 通过。
+
+### 3. 顶栏聊天记录搜索与完整前后文查看（`d7f50e99`）
+- **入口**：复用了 `ChatHeaderShell` 现成的 `extraAction` 插槽，在私聊顶栏右侧放放大镜图标（零改 `ChatHeaderShell.tsx`，兼容居中/左对齐顶栏与 Gemini 白框美化）。
+- **功能**：只读搜索当前角色完整私聊历史，支持关键词、空格多词与日期筛选、按「全部 / 我 / 角色」过滤、剥除彩色字标记并高亮命中词；点任意结果进入**完整前后文视图**（每条完整全文绝不截断，默认前后各 10 条并高亮定位命中消息，顶部/底部可继续「加载更早 / 更晚 15 条」）；弹窗经 `createPortal` 挂在 `document.body` 并带 `[color-scheme:light]`，避免被美化覆盖。
+- **改动清单**（关键词 `ChatSearchModal` 可 grep）：
+  - **全新文件**：`utils/chatSearch.ts`、`utils/chatSearch.test.ts`、`components/chat/ChatSearchModal.tsx`
+  - **既有文件接线点**：`apps/Chat.tsx`（仅 +9 行）
+- **验证**：`chatSearch` / `coloredText` **10 passed**，`vite build` 通过（`Static cache: 54 shell files (6.5 MiB), 2067 versioned resources`）。
+
+---
+
+## ✅ 共读室整套外观重构（复古魔法书 / 塔罗藏书阁 / 3D 羊皮纸卷轴）：已做完（2026-12-18）
+
+**已合并进 `master`，久真机验过，线上生效。**
+分支 `refactor_reading_room_ui` 与 `fix_reading_room_ui_details` **留着没删，她没说要删。**
+
+### 严格约束 & 她已拍板的偏好（别擅自改回去）
+- **零业务逻辑改动**：切换角色、新建/改名/归档/撤销/删除窗口、写进记忆（含多条卡片与私聊小卡片）、分页测量、长按划线与定位、字号/日夜/翻页切换、讨论收发/编辑/删除、备份兼容性均 100% 原样保留。
+- **材质路线**：生图轻量底纹/雕花素材 + 纯代码高清矢量 SVG 与 CSS 动效组合。
+- **已有划线交互**：她明确要求**保持长按才弹出操作条**（不要改成短按，防误触）。
+- **共读设置魔法书右上角**：透明底**立体古铜雕花羽毛笔**（`brass-feather.png`）**斜搁在书壳右上角**（朝右下约 40° 倾斜，纯装饰不拦点击），与左侧暗红丝带「新建窗口」呼应。
+- **「我的划线」列表瘦身**：去掉每条下面铺满的 4 个大色点与双行按钮；改为左侧水彩竖边 + 原文 + 单行底栏（章/字数 + 单个当前色小墨滴，点击仅为该条展开 4 色盘 + `问角色` + 删除图标）。
+- **书架点进阅读页**：新增 420ms 纯视觉 **3D 封面翻开**过渡衔接（`pointer-events-none` 覆幕，绝不干扰 `ReadingView` 分页测量）。
+- **一体哑光羊皮纸卷轴与无接缝手撕毛边**：阅读菜单、长按落点/已有划线浮条、讨论抽屉、目录与划线抽屉全部采用**一体成型哑光羊皮纸圆筒纸卷**（螺旋卷口直接嵌在圆筒端面内，无拼接断层、无竖条纹与金属感），侧边抽屉底纸直接做左侧自然起伏的手工毛边遮罩与轮廓投影（无矩形硬竖线阴影，且贴屏幕右侧顺延收口不被裁切），同步适配日间羊皮纸与夜间暗夜焦棕古卷。
+
+### 改动清单（全在共读室自身文件内，上游零冲突）
+- **全新文件**：
+  - `features/readingRoom/assets/parchment-tile.jpg`（31.8 KB，4 向无缝融合复古羊皮纸平铺贴图）
+  - `features/readingRoom/assets/brass-feather.png`（115 KB，520×162 透明底立体古铜雕花羽毛笔）
+  - `features/readingRoom/GrimoireIcons.tsx`（全套纤细线性复古 SVG 图标、角花、星轨底纹、罗马数字工具）
+  - `features/readingRoom/ParchmentScrollPrimitives.tsx`（一体哑光羊皮纸卷轴 `ScrollRollerCap`、整张无接缝手撕毛边底纸 `TornParchmentBackdrop`、焦边暗晕 `ScrollAgedEdgeShading`）
+  - `features/readingRoom/grimoire.css`（藏书阁底色、塔罗回弹抽牌与头像水彩羽化融合、3D 翻页、水彩划线从左往右晕染涂开、暖金微光、羽毛笔摇曳书写、卷轴压纹控件与纸卷纸纹等全部样式与动效）
+- **既有共读室文件**：
+  - `apps/ReadingRoomApp.tsx`：共享暗夜胡桃木星轨底色、实体胡桃木书架层板（3 本一排）、精装布面默认封皮、顶部当前共读契约速览签条、暗木羊皮纸长按操作面板、点开书籍时的 3D 翻封衔接层。
+  - `features/readingRoom/ReadingRoomSettings.tsx`：顶部占星眉批、左上角扇形交错塔罗牌组（回弹抽牌 + 头像边缘水彩羽化融合 + 多角色轮转/滑牌）、偏轴摊开 3D 立体翻页魔法书（左页未归档 / 右页已归档 + 丝带书签 + 右上角斜搁古铜羽毛笔）、羊皮纸改名弹窗。
+  - `features/readingRoom/ReadingArchiveReview.tsx`：写进记忆预览页统一为深胡桃木镶金羊皮纸抄录卷（保留私聊小卡片开关与摘要编辑，`<select>` / `<input type="date">` 已显式配 `[color-scheme:light]`）。
+  - `features/readingRoom/ReadingView.tsx`：古籍棉纸肌理与四角暗金暗纹（严守 `READING_THEMES.day` 原色值不破单测）、底部流金丝线星芒进度条、半透明水彩墨迹划线左向右晕染与长按暖金呼吸微光 + 右侧讨论小书签弹性跳动、3D 卷轴菜单/浮条/目录与瘦身后的「我的划线」手撕毛边长卷。
+  - `features/readingRoom/ReadingDiscussionPanel.tsx`：3D 羊皮纸卷轴 + 无接缝手撕左缘长卷（半屏露柔和毛边投影、全屏自动贴边）、去现代纯白气泡改为泛黄宣纸手札与暗红封蜡手札、心象去 Emoji 改星眸 SVG、等待回复改羽毛笔轻摇书写 + 星尘闪烁动效。
+
+### 验证记录
+- 共读室 + 安全区 11 个测试文件：**313 passed (313)**（含 `readingRoomTheme.test.ts`、`readingRoomHighlight.test.ts`、`readingRoomArchive.test.ts`、`safeAreaApps.test.ts`）。
+- `NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过：`Static cache: 54 shell files (6.5 MiB), 2067 versioned resources`（两张新贴图均已正常打入构建与静态缓存）。
+- 久真机验收通过（含二轮收口提交 `9b0afeef`：重做一体哑光纸卷与无竖线手撕毛边、斜放右上角古铜羽毛笔），点头合入 `master`。
+
+---
+
+## ✅ 上游同步（`2669de28` → `c04f581a`）：已完成（2026-12-18）
+
+**经久明确要求验证通过后直接合入 `master`（便于在糯米机 APK 里直接测悬浮桌宠），已推送上线。**
+分支 `sync/upstream-20261218` **留着没删，她没说要删。**
+
+- **上游范围**：73 个提交（桌宠造型室大更新：分层手稿五官/发片/少年衣橱 12 套男装/按素体定位服饰与头饰/组合叠加、可捏自己出勤结伴旅行与来信、按伙伴收放/独立记录贴边位置/头像换宠、桌面特殊主题横滑组件页、私聊输入框麦克风与录音面板外观优化、上游官方修复 `OverflowRow` React #185 无限重渲染等）。
+- **无新增依赖、Vercel 函数额度安全**：`package.json` / `pnpm-lock.yaml` 无变化，`api/` 仍保持 12/12 未超 Vercel Hobby 上限。
+- **冲突与重叠处理（仅 1 处冲突，共 7 个重叠文件）**：
+  - `components/os/OverflowRow.tsx` 与 `utils/overflowRow.test.ts`：上游已在 `66701c38` 官方修复 React #185，按前一日交接单约定**直接采纳上游原版**，消除该处自定义差异。
+  - `apps/DesktopPetApp.tsx`、`apps/Settings.tsx`、`components/chat/ChatInputArea.tsx`、`context/OSContext.tsx`、`types.ts` 全部自动合并，并逐项核对 diff 确认全部二改接线点完好无损；另已核对上游 `components/desktopPet/desktopPet.css` 改动，未破坏悬浮桌宠的 `.pet-at.peek` / 贴边样式。
+- **验证**：`corepack pnpm install --frozen-lockfile` 通过，核心 15 个测试文件 **250 passed**（含 `overflowRow`、`chatInputInteraction`、悬浮桌宠、颜文字、触感空间、AI 生图、外部翻译、共读室、见面模式与上游桌宠舞台测试），`NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过（`Static cache: 54 shell files (6.6 MiB), 2064 versioned resources`）。
+
+---
+
+## ✅ 上游同步（`04e7d51d` → `2669de28`）：已完成（2026-12-17）
+
+**已合并进 `master`，久真机验过并点头合入，线上生效。**
+分支 `sync/upstream-20261217` **留着没删，她没说要删。**
+
+- **上游范围**：83 个提交（v3.21 群聊对齐私聊：流式预览 / 心象 / 译文 / 语音、自定义 App 浏览页 / 审核名单 / 截图 / 敏感内容标签 / 写入与撤销 / 举报、收藏页联合搜索与按角色筛选、桌宠造型室渐变与跟手性优化、输出上限截断提示、历史图片发送预算收口、窄屏横向栏滑动提示、主库被清空提示、系统备份拉起分享即记为已备份等）。
+- **无新增依赖、Vercel 函数额度安全**：`package.json` / `pnpm-lock.yaml` 无变化，`api/` 仍保持 12/12 未超 Vercel Hobby 上限。
+- **冲突处理（4 处）**：
+  - `apps/Chat.tsx`：`canReroll` 合并为 `!isReplyingAny && trailingModelReply(messages).length > 0`（保留跨窗停止同步与上游新版尾段回复判定）。
+  - `components/chat/ChatInputArea.tsx`：保留上游 `<OverflowRow>` 横向滑动提示容器，并在内保留「颜文字」标签与管理模式判断。
+  - `components/chat/MessageItem.tsx`：`<ChatTranslationText>` 同时保留外部 API 译文 `subtitle` 分支与上游 `subtitleScope={subtitleScope}`；`React.memo` 比较函数完整保留两边字段。
+  - `utils/memoryPalace/pipeline.ts`：保留上游 `groupRecall` / `engagementKey` 同时保留 `trace.entryPoint === 'reading_room'`。
+  - 其余 17 个自动合并重叠文件均逐项核对，全部二改接线点完好无损。
+- **验证**：`corepack pnpm install --frozen-lockfile` 通过，核心 13 个测试文件 **243 passed**，`NODE_OPTIONS="--max-old-space-size=3072" npx vite build` 通过（`Static cache: 54 shell files (6.5 MiB), 1994 versioned resources`）。
+- **后续热修（`OverflowRow` React #185 死循环）**：上游新增的 `components/os/OverflowRow.tsx` 使用无依赖 `useLayoutEffect` 在渲染后同步 `setEdges`，在安卓端表情分组栏边界宽度下偶发无限重渲染报错（React #185）。经久确认改为 `useEffect(..., [children, className])` 阻断自身 `edges` 变更引发的重入循环，补回归单测 `utils/overflowRow.test.ts`（**3 passed**），完整构建通过后合入 `master`（若后续上游自行修复，同步时直接取上游版即可）。
+
+---
+
 ## ✅ 悬浮桌宠快捷聊天 + 安卓独立外壳 App「糯米机」（2026-12-16，全链路与安全加固均已真机验收）
 
-**网页端已合并进 `master`（`dd0eb576`）并部署到 `https://sully-os-psi-virid.vercel.app`；独立安卓外壳已推到 `https://github.com/lucenjiu-sketch/SullyOS-Pet-App`（`f2c3b6e`，GitHub Actions 自动编正式 Release APK 发到 `/releases`）。**
-分支 `feat/floating-pet-chat`、`fix_floating_pet_window`、`feat/floating-pet-stop-reply` **均留着没删，她没说要删。**
+**网页端已合并进 `master`（`cfa01a95`）并部署到 `https://sully-os-psi-virid.vercel.app`；独立安卓外壳已推到 `https://github.com/lucenjiu-sketch/SullyOS-Pet-App`（`5d8e64b`，GitHub Actions 自动编正式 Release APK 发到 `/releases`）。**
+分支 `feat/floating-pet-chat`、`fix_floating_pet_window`、`feat/floating-pet-stop-reply`、`feat/pet-landscape-and-sing` **均留着没删，她没说要删。**
 
 ### 已做完并真机验收通过的部分
 1. **独立安卓外壳 App（「糯米机」，原版 SullyOS 图标）**：
@@ -266,8 +365,9 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
      - 切回 `MainActivity` 时同步发 `inputClosed` 收起聊天状态；切出桌面时 `onResume()` / `resumeTimers()` 唤醒 WebView，双击由原生直接亮出 `bubbleView` 并发送显式 `openChat`（不再依赖盲 toggle 或休眠 WebView 回调），切回 App 再出去双击打不开的问题已彻底修好并验过。
    - **「刚截的图」严格匹配**：`ScreenshotReader.kt` 去掉兜底抓普通照片的 `fallbackUri`，仅匹配截图目录/文件名，找不到返回 `null`。
    - **本地分块导出到手机「下载」目录**：`MainActivity.kt` 的 `ShellBridge` 新增 `beginFileExport` / `appendFileExportChunk` / `finishFileExport` / `abortFileExport`，经 `MediaStore.Downloads` 直接保存到手机下载目录并弹 Toast 提示。
+   - **横竖屏实时适配与系统媒体音频监听（2026-12-17，`bd0d5af` → `5d8e64b`）**：`PetOverlayService.kt` 的 `screenSize()` 扣除 `systemBars` 与 `displayCutout` 拿到真实可见宽高（修复横屏右侧贴边被挖孔宽度挤出屏幕外）；`layoutBubble()` 彻底不再挪动 `petLp`（小人倒挂或横屏在左侧双击时原地不动，改为小窗自动找空位避让）；通过 `AudioManager.AudioPlaybackCallback` + `isMusicActive`（无需任何新权限）实时监听系统媒体音频并向桌宠发送 `audio:1` / `audio:0`。
 2. **SullyOS 网页端改动（5 个上游接线点，关键词 `FloatingPetChatView` / `AndroidPetShellSection` / `parseFloatingPetOverlayOptions` / `exportBlobViaPetShell` / `floatingPetReplySync` 可 grep）**：
-   - **全新文件（上游零冲突）**：`utils/floatingPetChat.ts`、`utils/floatingPetChat.test.ts`（6 passed）、`utils/floatingPetReplySync.ts`、`utils/floatingPetReplySync.test.ts`（5 passed）、`components/desktopPet/FloatingPetChatView.tsx`、`components/desktopPet/floatingPetChat.css`、`components/settings/AndroidPetShellSection.tsx`
+   - **全新文件（上游零冲突）**：`utils/floatingPetChat.ts`、`utils/floatingPetChat.test.ts`（8 passed）、`utils/floatingPetReplySync.ts`、`utils/floatingPetReplySync.test.ts`（5 passed）、`components/desktopPet/FloatingPetChatView.tsx`、`components/desktopPet/floatingPetChat.css`、`components/settings/AndroidPetShellSection.tsx`（角色选择 / 触碰说话 / 放音频跟着唱收拢进可折叠的「桌宠偏好设置」栏，默认收起；放音频唱歌默认开启，`localStorage` 键 `sullyos_floating_pet_sing_audio_v1`，仅在自由态且空闲时复用原版 `createSongScore([], 0)` 无歌词哼唱动作，贴边/拖拽/倒挂保持安静）
    - **既有文件接线点**：
      - `App.tsx`：识别 `?overlay=pet` 挂载独立悬浮模式（支持 `&transparent=1` 与 `&native=pet|bubble` 双悬浮窗）
      - `apps/DesktopPetApp.tsx`：右上角「更多」菜单加「悬浮快捷聊天 · 预览」

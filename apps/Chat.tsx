@@ -1,4 +1,6 @@
 import ChatRecordManager from '../components/chat/ChatRecordManager';
+import ChatSearchModal from '../components/chat/ChatSearchModal';
+import { MagnifyingGlass } from '@phosphor-icons/react';
 import { buildChatRerollPrompt } from '../utils/chatRerollPrompt';
 import { findAppLock, readAppLocks } from '../utils/appLock';
 import { clearLocationPin } from '../utils/userLocation';
@@ -16,6 +18,7 @@ import { stopInstantChat } from '../utils/amsgInstantChat';
 import {resolvePsycheAppearance} from '../utils/psycheAppearance';
 import { readThinkingTranslation, translateThinkingMessage } from '../utils/thinkingTranslation';
 import { stripTranslatableText, translateLatestTurn } from '../utils/chatTurnTranslation';
+import { stripColoredTextTags } from '../utils/coloredText';
 import { buildTouchMessage, countTouchStrokes, mergeTouchPackets } from '../utils/touchSpaceTranslate';
 import TouchSpaceOverlay from '../components/chat/TouchSpaceOverlay';
 import { isRunnableLlmApi, resolveAuxiliaryApi } from '../utils/apiSlots';
@@ -36,6 +39,7 @@ import { useChatViewportAnchor } from '../utils/useChatViewportAnchor';
 import { AppID, Message, MessageType, MemoryFragment, Emoji, EmojiCategory, DailySchedule, ScheduleSlot } from '../types';
 import { processImageToBlob } from '../utils/file';
 import { safeResponseJson, extractContent } from '../utils/safeApi';
+import { isOutputLimitReason, outputLimitShortMessage, readFinishReason } from '../utils/outputLimit';
 import { buildChatFineTuneCss, mergeChatFineTune } from '../utils/chatFineTuneCss';
 import TokenImg from '../components/os/TokenImg';
 import { isScheduleFeatureOn, isScheduleGeneratingFor, requestDailySchedule, SCHEDULE_LANDED_EVENT, subscribeScheduleGenerating, type ScheduleLandedEventDetail } from '../utils/scheduleGenerator';
@@ -92,10 +96,13 @@ import { loadMusicPlaybackSnapshot } from '../context/MusicContext';
 import { acquireChatReply } from '../utils/chatReplyLock';
 import { getThinkingChainSettings } from '../utils/thinkingChainPrompt';
 import { recordRecallReceipt } from '../utils/memoryPalace/recallReceipts';
-import { acceptRevision, type TurnPreview } from '../utils/chatTurnRevision';
+import { acceptRevision, trailingModelReply, type TurnPreview } from '../utils/chatTurnRevision';
+import { isModelReply } from '../utils/customApps/chatMessage';
 import { previewTurnRevision } from '../utils/chatTurnGeneration';
 import MemoryRepairPortal, {type CalibrationTab} from '../components/chat/MemoryRepairPortal';
 import FavoritesPortal from '../components/chat/VoiceFavoritesPortal';
+import { appShortcutLaunch } from '../utils/appShortcutLaunch';
+import ForwardTargetModal from '../components/chat/ForwardTargetModal';
 import ChatModals from '../components/chat/ChatModals';
 import ChatHistoryCleanupModal from '../components/chat/ChatHistoryCleanupModal';
 import type { ChatCleanupPlan } from '../utils/chatHistoryCleanup';
@@ -125,16 +132,16 @@ import StreamingVoiceBar from '../components/voice/StreamingVoiceBar';
 import type { StoredMessageVoice, TtsAudioSource } from '../utils/messageVoiceStorage';
 import { streamElevenLabsSpeech, type StreamedVoice } from '../utils/elevenLabsStream';
 import { voiceLanguageAnalyticsValue, voiceLanguagePromptLabel } from '../utils/voiceLanguage';
-import { resolveRpPromptToggles } from '../utils/rpPromptToggles';
+import { buildRpBatchTogglePatch, resolveRpPromptToggles, RP_TOGGLE_FIELD_BY_KEY } from '../utils/rpPromptToggles';
 import { fetchBlobForShare, shareOrDownloadBlob } from '../utils/shareExport';
 import { CollaborationStore } from '../features/collaboration/store';
 import { resolveTtsProvider } from '../utils/ttsProvider';
 import { unlockWhiteboxAudio } from '../utils/whiteboxSound';
 import { useChatNotificationSound } from '../hooks/useChatNotificationSound';
 import { normalizeTranslationLangLabel, isTranslationLangPreset } from '../utils/translationLang';
-import { CharacterGroupFilterBar, filterCharactersByGroup, GROUP_FILTER_ALL } from '../components/character/CharacterGroupFilter';
 import { trackDiaryEvent, trackEvent, noteMessageSent } from '../utils/analytics';
 import { markAmsgStateDirty, markAmsgStateDirtyForAll } from '../utils/amsgStateSync';
+import { CUSTOM_APP_CHAT_CHANGED_EVENT } from '../utils/customApps/writes';
 import { AMSG_INSTANT_CHAT_PENDING_EVENT, AMSG_INSTANT_CHAT_PENDING_LS_KEY, getInstantChatPending } from '../utils/amsgInstantChat';
 import { formatAmsgToolTrace } from '../utils/amsgToolTrace';
 import { resolveSARModuleSpeechSource } from '../utils/vrWorld/sarModuleRuntime';
@@ -409,10 +416,11 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         setProfileCharacterId(char.id);
     }, [char?.id]);
     useEffect(() => { setProfileCharacterId(null); }, [char?.id, activeApp]);
+    // 自定义 App 以角色名义写的消息不是模型的回复：记忆诊断和本轮校准的气泡都只看模型那一轮。
     const memoryRepairRound = useMemo(() => {
         let assistantIndex = -1;
         for (let i = messages.length - 1; i >= 0; i--) {
-            if (messages[i].role === 'assistant') {
+            if (isModelReply(messages[i])) {
                 assistantIndex = i;
                 break;
             }
@@ -429,7 +437,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         }
         const rows = messages
             .slice(userIndex + 1)
-            .filter(message => message.role === 'assistant');
+            .filter(isModelReply);
         const assistantReply = rows.map(message => message.content)
             .join('\n');
         return {
@@ -1195,8 +1203,9 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         const pendingVoices: Message[] = [];
         for (let i = messages.length - 1; i >= 0; i--) {
             const msg = messages[i];
-            // Stop scanning once we hit a non-assistant message (end of current AI response batch)
-            if (msg.role !== 'assistant') break;
+            // Stop scanning once we hit a non-model message (end of current AI response batch).
+            // 自定义 App 以角色名义写的消息也截住：它不是模型的回复，不该替它花额度合成语音。
+            if (!isModelReply(msg)) break;
             if (msg.type !== 'text') continue;
             if (voiceDataMap[msg.id] || voiceLoading.has(msg.id)) continue;
             // 合成失败过就别再自动重试了：扫描窗里每来一条消息都重扫一遍，
@@ -1215,7 +1224,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         }
     }, [isTyping, instantChatPending, messages]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const canReroll = !isReplyingAny && messages.length > 0 && messages[messages.length - 1].role === 'assistant';
+    const canReroll = !isReplyingAny && trailingModelReply(messages).length > 0;
 
     // --- Translation: pure frontend toggle (no API calls, bilingual data is already in message content) ---
     const handleTranslateToggle = useCallback((msgId: number) => {
@@ -2132,17 +2141,9 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         if (!canReroll || instantChatPending || isSummarizing) return;
         if (isTyping || messages.length === 0) return;
 
-        const lastMsg = messages[messages.length - 1];
-        if (lastMsg.role !== 'assistant') return;
-
-        const toDeleteIds: number[] = [];
-        let index = messages.length - 1;
-        while (index >= 0 && messages[index].role === 'assistant') {
-            toDeleteIds.push(messages[index].id);
-            index--;
-        }
-
-        if (toDeleteIds.length === 0) return;
+        const lastTurn = trailingModelReply(messages);
+        if (lastTurn.length === 0) return;
+        const toDeleteIds = lastTurn.map(message => message.id);
 
         let skipNext = false;
         if (!inputPreferences.skipRerollConfirm && !(await requestConfirm({
@@ -2166,7 +2167,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         // 重 roll 也删了消息：正常路径下这轮生成结束会再打脏一次，这里先打是兜住
         // 「触发失败没走到生成收尾」的路径，云端 fire_pack 不能停在删除前。
         markAmsgStateDirty({ char, userProfile, groups, realtimeConfig });
-        const newHistory = messages.slice(0, index + 1);
+        const newHistory = messages.slice(0, messages.length - lastTurn.length);
         setMessages(newHistory);
         addToast('回溯对话中...', 'info');
         trackEvent('重新生成回复');
@@ -2174,7 +2175,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         // 重 roll：不注入上一轮残留的情绪 buff 与意识流（innerState），两边独立重新生成。
         triggerAI(newHistory, undefined, {
             skipEmotionInjection: true,
-            rerollPrompt: buildChatRerollPrompt(messages.slice(index + 1)),
+            rerollPrompt: buildChatRerollPrompt(lastTurn),
         });
     };
 
@@ -2224,6 +2225,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     };
 
     const [recordManagerOpen, setRecordManagerOpen] = useState(false);
+    const [searchModalOpen, setSearchModalOpen] = useState(false);
     const handlePanelAction = (type: string, payload?: any) => {
         // 只统计「打开某个面板 / 开关某个能力」这几个固定入口，名单写死在这里；
         // 选表情、选分类之类的动作不上报。
@@ -3287,8 +3289,14 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         }
     };
 
-    const handleOpenFavoriteMessage = (charId: string, messageId: number) => {
+    const handleOpenFavoriteMessage = (charId: string, messageId: number, groupId?: string) => {
         setFavoritesOpen(false);
+        if (groupId) {
+            if (homePhone) { addToast('这条收藏来自群聊，可在正式聊天里查看原对话', 'info'); return; }
+            appShortcutLaunch.request({ appId: AppID.GroupChat, resourceId: groupId, messageId });
+            openApp(AppID.GroupChat);
+            return;
+        }
         if (activeCharIdRef.current === charId) {
             void handleJumpToMessageInChat(messageId);
             return;
@@ -3359,6 +3367,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
 
         try {
             let processedCount = 0;
+            let hitOutputLimit = false;
             const newMemories: MemoryFragment[] = [];
             const templateObj = archivePrompts.find(p => p.id === selectedPromptId) || DEFAULT_ARCHIVE_PROMPTS[0];
             const template = templateObj.content;
@@ -3386,13 +3395,20 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                         model: apiConfig.model,
                         messages: [{ role: "user", content: prompt }],
                         temperature: 0.5,
-                        max_tokens: 8000 
+                        max_tokens: 8000
                     }),
                     __sullyMeta: { appId: 'chat', appName: '消息', charId: char?.id, charName: char?.name, purpose: '单日记忆归档' },
                 } as RequestInit);
 
                 if (!response.ok) throw new Error(`API Error on ${dateStr}`);
-                const data = await safeResponseJson(response);
+                // 循环外才统一保存：这里报错会把已经总结好的那些天一起丢掉，空的一天照旧跳过
+                const data = await safeResponseJson(response, undefined, { allowEmptyAtOutputLimit: true });
+                // 达到输出上限的这天不存：空的没东西存，有正文的是半句摘要，存成记忆之后就补不回来了
+                if (isOutputLimitReason(readFinishReason(data))) {
+                    hitOutputLimit = true;
+                    await new Promise(r => setTimeout(r, 500));
+                    continue;
+                }
                 let summary = extractContent(data);
                 summary = summary.replace(/^["']|["']$/g, '').trim();
 
@@ -3406,7 +3422,9 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
             const total = datesToProcess.length;
 
             if (processedCount === 0) {
-                addToast(`归档失败：${total} 天均未生成摘要（请检查 API/模型）`, 'error');
+                addToast(hitOutputLimit
+                    ? `归档失败：${total} 天均未生成摘要。${outputLimitShortMessage(true)}`
+                    : `归档失败：${total} 天均未生成摘要（请检查 API/模型）`, 'error');
                 setModalType('none');
             } else {
                 const finalMemories = [...(char.memories || []), ...newMemories];
@@ -3447,7 +3465,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                     ? `（已隐藏 ${hiddenCount} 条旧消息，保留最近 ${reservedCount} 条可见）`
                     : '';
                 if (processedCount < total) {
-                    addToast(`归档完成：${processedCount}/${total} 天成功（部分失败，下次再点会补上）`, 'info');
+                    addToast(`归档完成：${processedCount}/${total} 天成功（部分失败，下次再点会补上）${hitOutputLimit ? `。${outputLimitShortMessage(true)}` : ''}`, 'info');
                 } else {
                     addToast(`归档完成：成功归档 ${processedCount} 天${hideStr}`, 'success');
                 }
@@ -3470,9 +3488,12 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         };
         window.addEventListener('home-secrets-updated',refresh);
         window.addEventListener('friend-feed-history-updated',refresh);
+        // 自定义 App 往私聊里写了消息或撤销了一笔（utils/customApps/writes.ts）
+        window.addEventListener(CUSTOM_APP_CHAT_CHANGED_EVENT,refresh);
         return()=>{
             window.removeEventListener('home-secrets-updated',refresh);
             window.removeEventListener('friend-feed-history-updated',refresh);
+            window.removeEventListener(CUSTOM_APP_CHAT_CHANGED_EVENT,refresh);
         };
     },[char?.id,visibleCount,reloadMessages]);
 
@@ -3530,7 +3551,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
 
     const handleCopyMessage = () => {
         if (!selectedMessage) return;
-        navigator.clipboard.writeText(selectedMessage.content);
+        navigator.clipboard.writeText(stripColoredTextTags(selectedMessage.content));
         setModalType('none');
         setSelectedMessage(null);
         addToast('已复制到剪贴板', 'success');
@@ -3668,7 +3689,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
             if (startIdx == null) return;
             for (let i = startIdx + 1; i < sorted.length; i++) {
                 const next = sorted[i];
-                if (next.role !== 'assistant') break; // 出了这一轮，没法挂靠了
+                if (!isModelReply(next)) break; // 出了这一轮（含自定义 App 写的消息），没法挂靠了
                 if (msgIdsToDelete.has(next.id)) continue;
                 migrations.push({ targetId: next.id, chain: String(chain) });
                 break;
@@ -3720,7 +3741,6 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
 
     // --- Forward Chat Records ---
     const [showForwardModal, setShowForwardModal] = useState(false);
-    const [forwardGroupId, setForwardGroupId] = useState(GROUP_FILTER_ALL); // 转发弹窗的角色分组筛选
 
     const savingConversationFavorite = useRef(false);
     const handleFavoriteSelected = async () => {
@@ -4424,6 +4444,11 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 tokenBreakdown={tokenBreakdown}
                 onClose={closeApp}
                 onTriggerAI={handleManualTrigger}
+                extraAction={{
+                    label: '搜索聊天记录',
+                    icon: <MagnifyingGlass className="w-5 h-5" weight="bold" />,
+                    onClick: () => setSearchModalOpen(true),
+                }}
                 triggerIcon={isReplyingAny ? 'stop' : 'lightning'}
                 hideTrigger={inputPreferences.sendButtonGenerates}
                 onShowCharsPanel={() => setShowPanel('chars')}
@@ -4922,6 +4947,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 confirmText="关闭，发送原文" cancelText="保留卡片"
                 onConfirm={() => answerLinkCard(false)} onCancel={() => answerLinkCard(true)} />
             {recordManagerOpen && char && <ChatRecordManager owner={{ id: char.id }} name={char.name} onClose={() => setRecordManagerOpen(false)} onImported={() => { void reloadMessages(visibleCountRef.current); }} />}
+            {searchModalOpen && char && <ChatSearchModal charId={char.id} charName={chatCharacterDisplayName(char)} onClose={() => setSearchModalOpen(false)} />}
             {confirmDialog}
             {showSelfHarmNotice && <SelfHarmNoticeCard onClose={() => { dismissSelfHarmNotice(); setShowSelfHarmNotice(false); }} />}
             <TouchSpaceOverlay
@@ -5036,17 +5062,12 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 setHtmlModeCustomPrompt={setSettingsHtmlModeCustomPrompt}
                 rpToggles={resolveRpPromptToggles(char)}
                 onToggleRpPrompt={(key) => {
-                    const fieldByKey = {
-                        style: 'rpStyleEnabled',
-                        emotion: 'rpEmotionEnabled',
-                        listening: 'rpListeningEnabled',
-                        self: 'rpSelfEnabled',
-                        antiFiller: 'rpAntiFillerEnabled',
-                        onlineState: 'rpOnlineStateEnabled',
-                    } as const;
-                    const field = fieldByKey[key];
+                    const field = RP_TOGGLE_FIELD_BY_KEY[key];
                     // 字段默认 undefined = 开，所以取反要先经 resolve 归一化成布尔值。
                     updateCharacter(char.id, { [field]: !resolveRpPromptToggles(char)[key] });
+                }}
+                onToggleRpPromptBatch={() => {
+                    updateCharacter(char.id, buildRpBatchTogglePatch(resolveRpPromptToggles(char)));
                 }}
                 chatVoiceEnabled={!!char.chatVoiceEnabled}
                 imageGenEnabled={!!char.imageGenEnabled}
@@ -5451,35 +5472,9 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 const closing = new Set(months);
                 updateCharacter(char.id, current => ({ activeMemoryMonths: (current.activeMemoryMonths || []).filter(month => !closing.has(month)) }));
             }} />}
-            <Modal isOpen={showForwardModal} title="转发聊天记录" onClose={() => setShowForwardModal(false)}>
-                {(() => {
-                    const forwardCandidates = characters.filter(c => c.id !== activeCharacterId);
-                    const forwardChars = filterCharactersByGroup(forwardCandidates, characterGroups, forwardGroupId);
-                    return (
-                        <div className="space-y-2 max-h-64 overflow-y-auto">
-                            <p className="text-xs text-slate-400 mb-3">选择要转发给的角色 (已选 {selectedMsgIds.size} 条消息)</p>
-                            <CharacterGroupFilterBar characters={forwardCandidates} groups={characterGroups} value={forwardGroupId} onChange={setForwardGroupId} className="mb-2 -mx-1 px-1" />
-                            {forwardChars.map(c => (
-                                <button
-                                    key={c.id}
-                                    onClick={() => handleForwardToCharacter(c.id)}
-                                    className="w-full flex items-center gap-3 p-3 rounded-2xl bg-slate-50 hover:bg-slate-100 active:scale-[0.98] transition-all border border-slate-100"
-                                >
-                                    <TokenImg value={c.avatar} className="w-10 h-10 rounded-xl object-cover" />
-                                    <div className="flex-1 text-left">
-                                        <div className="font-bold text-sm text-slate-700">{c.name}</div>
-                                        <div className="text-[10px] text-slate-400 truncate">{c.description}</div>
-                                    </div>
-                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-slate-300"><path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
-                                </button>
-                            ))}
-                            {forwardChars.length === 0 && (
-                                <div className="text-center text-xs text-slate-400 py-8">{forwardCandidates.length === 0 ? '没有其他角色可以转发' : '该分组下没有角色'}</div>
-                            )}
-                        </div>
-                    );
-                })()}
-            </Modal>
+            <ForwardTargetModal isOpen={showForwardModal} onClose={() => setShowForwardModal(false)}
+                candidates={characters.filter(c => c.id !== activeCharacterId)} characterGroups={characterGroups}
+                selectedCount={selectedMsgIds.size} onPick={handleForwardToCharacter} />
         </div>
     );
 };

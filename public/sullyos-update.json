@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "versionCode": 30540,
-  "versionName": "3.5.40",
-  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.40/SullyOS-Android-v3.5.40.apk",
-  "sha256": "4f9e7b23f88b72dd557345bf217f06695969869bc8be7ced5896fab799324d13",
-  "sizeBytes": 118428766,
-  "publishedAt": "2026-12-16T02:51:53Z",
+  "versionCode": 30543,
+  "versionName": "3.5.43",
+  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.43/SullyOS-Android-v3.5.43.apk",
+  "sha256": "55c43669e523977bd859232adbe4f4b201de3633ee00fd3d3f05e5d32c775a51",
+  "sizeBytes": 118990784,
+  "publishedAt": "2026-12-17T17:43:02Z",
   "releaseNotes": [
-    "v3.20（Pocket Pals）随行桌宠进入正式版。点更新介绍里的「去选伙伴」，最多可选三位伙伴在桌面和聊天里陪你。",
-    "在造型室捏脸换装，在表情工坊制作动图。伙伴能跟着音乐唱歌，也能出门旅行，寄回写着见闻的明信片。",
-    "修复造型室自制贴图的编辑问题。可以直接拖动、缩放和旋转贴图，取下后仍能重新穿上。",
-    "调整团子咖啡厅的茶席和小屏料理台布局，改善搭档名字较长时的显示。"
+    "桌宠可以各自贴边躲藏，拉回一只时，其他桌宠会留在原位。旅行中的桌宠也能坐在小船上跟唱。",
+    "收回桌宠时只收回当前选中的伙伴。长按头像或再点一次已选中的头像，就能确认替换桌宠。",
+    "修复叠加耳发和刘海后眉眼透不出来的问题。从预设套装进入「微调」调整配色时，整套衣服会一起换色，单件仍可单独调整。",
+    "调整聊天输入框的麦克风图标和录音面板外观，让麦克风与旁边的表情图标风格一致。保留原有美化选择器。"
   ]
 }

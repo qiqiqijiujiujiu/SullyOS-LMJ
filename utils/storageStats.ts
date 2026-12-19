@@ -230,6 +230,7 @@ const STORE_CATEGORY: Record<string, StorageCategoryKey> = {
     // 用户装的第三方 App 合计一行，逐个 App 的占用在应用管理里看
     custom_apps: 'customApps',
     custom_app_data: 'customApps',
+    custom_app_writes: 'customApps',
 };
 
 /** 图片和模型混住的那张表，二进制部分要按 MIME 二次分流。 */
@@ -436,8 +437,8 @@ export async function measureStoreUsage(
             let part = parts.get(category);
             if (!part) { part = { bytes: 0, sampled: 0, binaryBytes: {} }; parts.set(category, part); }
             const row = cursor.value;
-            const pet = storeName === 'characters' && row.chibiStudio?.vectorPet;
-            // The project is embedded in the character. Split its bytes without
+            const pet = (storeName === 'characters' || storeName === 'user_profile') && row.chibiStudio?.vectorPet;
+            // The project is embedded in its owner. Split its bytes without
             // counting a second row or serializing the uploaded artwork twice.
             const m = measureValue(pet ? { ...row, chibiStudio: { ...row.chibiStudio, vectorPet: null } } : row);
             if (pet) {

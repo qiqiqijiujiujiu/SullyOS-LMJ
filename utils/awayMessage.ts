@@ -30,6 +30,7 @@ import { resolveDialogueApi } from './characterApi';
 import { resolveAuxiliaryApi } from './apiSlots';
 import { resolveDialogueLlmParams } from './dialogueLlmParams';
 import { extractContent, safeFetchJson } from './safeApi';
+import { isTruncatedCompletionAtOutputLimit } from './outputLimit';
 import { isCompanionPresent, subscribeCompanionPresence } from './companion/presence';
 import { buildAwayFireInstruction, readAwayAnchorInfo } from './awayMessagePrompt';
 import { formatFireTimeShort, renderFirePack, type AmsgFirePack } from './amsgFirePack';
@@ -38,6 +39,7 @@ import { renderWorldbookRolls } from './worldbook';
 import { createReplyRun, isReplyAbort } from './chatReplyCancellation';
 import { ActiveMsgStore } from './activeMsgStore';
 import { checkSpecialDates, pickRandomNews, renderRealtimeWorldBlock, REALTIME_NEWS_PICK_COUNT } from './realtimeWorldCore';
+import { resolveRpPromptToggles } from './rpPromptToggles';
 import { defaultRealtimeConfig, RealtimeContextManager } from './realtimeContext';
 import { weatherForCharacter } from './characterWeather';
 import { isScheduleFeatureOn } from './scheduleFeature';
@@ -378,6 +380,7 @@ const loadLocalTimelyBlocks = async (
       specialDates: timeAware ? checkSpecialDates(pack.tzId, nowMs) : [],
       weather,
       news: pickRandomNews(news, REALTIME_NEWS_PICK_COUNT),
+      includeUsageTips: resolveRpPromptToggles(char).worldUsage,
     }),
     userHoliday,
   };
@@ -446,6 +449,8 @@ export const runLocalProactiveTurn = async (char: CharacterProfile, turn: LocalP
   turn.signal?.throwIfAborted();
   const data = await safeFetchJson(`${baseUrl}/chat/completions`, {
     method: 'POST', headers, signal: turn.signal,
+    // 主动消息没有能显示原因的地方：空回复照旧当作这次没发，下次打开再试
+    __sullyAllowEmptyOutput: true,
     body: JSON.stringify({
       model: llm.model || api.model,
       messages,
@@ -504,6 +509,11 @@ export const runLocalProactiveTurn = async (char: CharacterProfile, turn: LocalP
         messageTimestamp: at,
         replyRun: run,
         beforeSecondPass: ensureWanted,
+        // 回复被输出上限截断时只标整轮最后一段：截断点在最后。只有一段时后处理自己看（含回连那次），
+        // 多段时后几段手上没有响应，由这里按首轮响应告诉它。
+        ...(i === placed.length - 1
+          ? { markOutputLimitTruncation: true, outputLimitTruncated: isTruncatedCompletionAtOutputLimit(data) }
+          : {}),
       });
     }
     run.markCompleted();
