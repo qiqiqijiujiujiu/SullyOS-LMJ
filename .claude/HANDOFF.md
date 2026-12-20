@@ -250,6 +250,25 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
 ---
 
+## ✅ 上游同步（`c04f581a` → `6f4d314b`）：已完成（2026-12-20）
+
+**经久确认直接合入 `master` 并推送上线；分支 `merge_upstream_pet_desktop` 留着没删，她没说要删。**
+
+- **上游范围**：47 个提交（安卓官方包跨应用桌宠、随行衣柜与按素体模板分层导入发型/衣服、群聊群友 NPC 与轮询草稿/编排改版、自定义 App v2 桌面组件/听声音/读写记忆与世界书、私聊消息列表抽离 `ChatMessageRows` 与输入框草稿 `useChatDraft` 性能优化、私聊麦克风图标与银晕间距微调等）。
+- **与「糯米机」悬浮桌宠兼容性核对（确认不撞）**：
+  - 上游安卓桌宠仅在作者官方 Capacitor 安卓包（`hasAndroidPet()` 检测 `DesktopPet` 插件）下激活，在网页版与糯米机里自动隐藏；糯米机仍走 `window.__SullyPetShellBridge` / `?overlay=pet`，两套开关、存储键、广播频道完全不重名、互不干扰，无需改糯米机 APK。
+  - 上游 `PetFigure.tsx` / `desktopPet.css` / `player.js` 改动均向后兼容 `FloatingPetChatView` 的贴边、探头、倒挂与放歌哼唱；随行衣柜新装扮换装后糯米机桌宠同步受益。
+- **无新增依赖、Vercel 函数额度安全**：`package.json` / `pnpm-lock.yaml` 无变化，`api/` 仍保持 12/12 未超 Vercel Hobby 上限。
+- **冲突与联动处理（仅 1 处冲突，共 14 个重叠文件 + 1 个上游新拆出文件）**：
+  - `apps/Chat.tsx` + `components/chat/ChatMessageRows.tsx`：采纳上游 `<ChatMessageRows>` 与 `useChatDraft` 性能优化，同时在 `ChatMessageRows` 接入 `generatingImageMsgIds` / `onOpenGeneratedImage`（保留 AI 生图气泡弹窗与生成中状态），在 `handleSendCallback` 改用 `draft.read()` 保留触感空间随文字发送，保留跨窗口停止同步 `isReplyingAny` 与上游 `autoReply.onInputFocusChange`。
+  - 其余 13 个重叠文件（`apps/DesktopPetApp.tsx`、`apps/Settings.tsx`、`components/PhoneShell.tsx`、`components/chat/ChatInputArea.tsx`、`components/chat/MessageItem.tsx`、`components/settings/ApiCallLogModal.tsx`、`context/OSContext.tsx`、`types.ts`、`utils/blurPolicy.ts`、`utils/chatPrompts.ts`、`utils/context.ts`、`utils/memoryPalace/pipeline.ts`、`utils/visionApi.ts`）均自动合并并逐项核对，全部二改接线点完好。
+- **验证**：
+  - `corepack pnpm install --frozen-lockfile` 通过；
+  - 核心 23 个测试文件：**22 passed（313 条通过）**；唯一 1 条失败在 `utils/rpPromptToggles.test.ts`（断言旧的 `[[RECALL:` 文案，确认合并前 `HEAD` 已存在，因上游早先默认隐藏月度召回提示，本次未扩大改动范围）；
+  - `NODE_OPTIONS="--max-old-space-size=3072" vite build` 通过：`✓ built in 46.18s`，`Static cache: 53 shell files (6.6 MiB), 2107 versioned resources`。
+
+---
+
 ## ✅ 私聊行内彩色字 + 实时信息使用指引/六项一键开关 + 顶栏聊天记录搜索：已做完（2026-12-18 ~ 12-19）
 
 **已合并进 `master`，久真机验过，线上生效。**
@@ -366,6 +385,7 @@ git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
    - **「刚截的图」严格匹配**：`ScreenshotReader.kt` 去掉兜底抓普通照片的 `fallbackUri`，仅匹配截图目录/文件名，找不到返回 `null`。
    - **本地分块导出到手机「下载」目录**：`MainActivity.kt` 的 `ShellBridge` 新增 `beginFileExport` / `appendFileExportChunk` / `finishFileExport` / `abortFileExport`，经 `MediaStore.Downloads` 直接保存到手机下载目录并弹 Toast 提示。
    - **横竖屏实时适配与系统媒体音频监听（2026-12-17，`bd0d5af` → `5d8e64b`）**：`PetOverlayService.kt` 的 `screenSize()` 扣除 `systemBars` 与 `displayCutout` 拿到真实可见宽高（修复横屏右侧贴边被挖孔宽度挤出屏幕外）；`layoutBubble()` 彻底不再挪动 `petLp`（小人倒挂或横屏在左侧双击时原地不动，改为小窗自动找空位避让）；通过 `AudioManager.AudioPlaybackCallback` + `isMusicActive`（无需任何新权限）实时监听系统媒体音频并向桌宠发送 `audio:1` / `audio:0`。
+   - **流畅度、息屏休眠与二期好玩升级（2026-12-20）**：Android 14+ 关掉 `setCanPlayMoveAnimation(false)` 去拖动粘滞、拖动全程单窗满帧冻结气泡、息屏/切前台仅暂停小人动画窗省电（不暂停聊天窗防断回复）并接亮屏补查 + `Display.STATE_ON` 双保险唤醒；二期新增拖到屏幕底边趴着（`mini:bottom` 复用官方 `hideChat` + 轻点探头 + 沿底边滑动/上拉脱离）、自由态每 14~24 秒自主踱步与原地挥手/伸懒腰/跳/发呆（设置「桌宠偏好设置」新增「闲着自己溜达」开关 `sullyos_floating_pet_autonomous_v1`）、拖起按手指抓点 `drag:nx,ny` 写入 `data-pet-grip` 绕抓点摇摆、窗口尺寸收紧为自由态 `124×156dp` / 左右贴边 `86×152dp` / 趴底 `124×96dp`。
 2. **SullyOS 网页端改动（5 个上游接线点，关键词 `FloatingPetChatView` / `AndroidPetShellSection` / `parseFloatingPetOverlayOptions` / `exportBlobViaPetShell` / `floatingPetReplySync` 可 grep）**：
    - **全新文件（上游零冲突）**：`utils/floatingPetChat.ts`、`utils/floatingPetChat.test.ts`（8 passed）、`utils/floatingPetReplySync.ts`、`utils/floatingPetReplySync.test.ts`（5 passed）、`components/desktopPet/FloatingPetChatView.tsx`、`components/desktopPet/floatingPetChat.css`、`components/settings/AndroidPetShellSection.tsx`（角色选择 / 触碰说话 / 放音频跟着唱收拢进可折叠的「桌宠偏好设置」栏，默认收起；放音频唱歌默认开启，`localStorage` 键 `sullyos_floating_pet_sing_audio_v1`，仅在自由态且空闲时复用原版 `createSongScore([], 0)` 无歌词哼唱动作，贴边/拖拽/倒挂保持安静）
    - **既有文件接线点**：
