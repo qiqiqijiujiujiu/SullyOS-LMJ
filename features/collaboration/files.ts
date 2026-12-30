@@ -1,6 +1,7 @@
+import { readPickedFile } from '../../utils/blobBytes';
 import { extractDocxText } from '../../utils/docxText';
 import JSZip from 'jszip';
-import { extractPdfText, isPdfFile } from '../../utils/pdfText';
+import { extractPdfText, isPdfFile, PDF_UNREADABLE_MESSAGE } from '../../utils/pdfText';
 import type {
   CollaborationArtifactFormat,
   CollaborationAttachment,
@@ -12,6 +13,7 @@ import {
   type CollaborationInlineSpan,
   type CollaborationMarkdownBlock,
 } from './markdown';
+import { createSvgFileBlob } from '../../utils/svgPrompt';
 
 const MAX_EXTRACTED_CHARS = 300_000;
 
@@ -40,6 +42,22 @@ const clampExtractedText = (text: string): string => {
   return `${trimmed.slice(0, MAX_EXTRACTED_CHARS)}\n\n[文件内容过长，协同工作仅读取了前 ${MAX_EXTRACTED_CHARS.toLocaleString()} 个字符]`;
 };
 
+const SOURCE_FILE_LIMIT = 30 * 1024 * 1024;
+
+/**
+ * 把选来的文件读成自己的一份，之后存库、提取正文、处理图片都用它，不再各自去读原始文件。
+ * 选来时的大小可能是 0，读完按真实大小再判一次上限；图片没有类型时按扩展名补上。
+ */
+export const readCollaborationSource = async (file: File): Promise<File> => {
+  const checkSize = (size: number) => { if (size > SOURCE_FILE_LIMIT) throw new Error('文件超过 30 MB，无法读取'); };
+  checkSize(file.size);
+  const blob = await readPickedFile(file);
+  checkSize(blob.size);
+  const extension = /\.(png|webp|gif|jpe?g)$/i.exec(file.name)?.[1].toLowerCase();
+  const type = file.type || (extension ? `image/${extension.startsWith('jp') ? 'jpeg' : extension}` : '');
+  return new File([blob], file.name, { type, lastModified: file.lastModified });
+};
+
 export const extractSourceFile = async (
   file: File,
   onProgress?: (label: string) => void,
@@ -48,9 +66,7 @@ export const extractSourceFile = async (
     const result = await extractPdfText(await file.arrayBuffer(), {
       onProgress: ({ page, totalPages }) => onProgress?.(`正在读取 ${file.name} · ${page}/${totalPages} 页`),
     });
-    if (!result.text.trim()) {
-      throw new Error('这个 PDF 没有可提取的文字；扫描版 PDF 暂时需要先做 OCR');
-    }
+    if (result.unreadable) throw new Error(PDF_UNREADABLE_MESSAGE);
     const clamped = clampExtractedText(result.text);
     const complete = !clamped.includes('[文件内容过长，协同工作仅读取了前');
     const coverage = complete
@@ -61,17 +77,17 @@ export const extractSourceFile = async (
   if (/\.docx$/i.test(file.name)) {
     onProgress?.(`正在读取 ${file.name}`);
     const text = await extractDocxText(file);
-    if (!text.trim()) throw new Error('这个 Word 文件没有可提取的正文');
+    if (!text.trim()) throw new Error('此 Word 文件不含可提取的正文');
     return { text: clampExtractedText(text) };
   }
   if (/\.doc$/i.test(file.name)) {
     throw new Error('旧版 .doc 暂不支持，请先另存为 .docx');
   }
-  if (/\.(txt|md|markdown|json|csv|tsv|html?|xml|yaml|yml)$/i.test(file.name) || file.type.startsWith('text/')) {
+  if (/\.(txt|md|markdown|json|csv|tsv|html?|xml|svg|yaml|yml)$/i.test(file.name) || file.type.startsWith('text/') || file.type === 'image/svg+xml') {
     onProgress?.(`正在读取 ${file.name}`);
     return { text: clampExtractedText(await file.text()) };
   }
-  throw new Error('暂时支持常见图片、PDF、DOCX、TXT、Markdown、JSON、CSV 和 HTML 文件');
+  throw new Error('暂时支持常见图片、PDF、DOCX、TXT、Markdown、JSON、CSV、HTML 和 SVG 文件');
 };
 
 const escapeXml = (value: string): string => value
@@ -116,7 +132,7 @@ const markdownBlockXml = (block: CollaborationMarkdownBlock): string => {
   if (block.type === 'divider') {
     return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="8" w:color="CBD5E1"/></w:pBdr><w:spacing w:after="160"/></w:pPr></w:p>';
   }
-  if (block.type === 'code') {
+  if (block.type === 'code' || block.type === 'svg') {
     return (block.text.split('\n').length ? block.text.split('\n') : ['']).map(line => (
       `<w:p><w:pPr><w:ind w:left="240"/><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/><w:spacing w:after="0"/></w:pPr>${runXml(line || ' ', { code: true })}</w:p>`
     )).join('');
@@ -259,7 +275,7 @@ const renderPdfPages = async (content: string, title: string): Promise<Array<{ b
       drawBlock(`${block.checked ? '☒' : '☐'}  ${collaborationInlineText(block.spans)}`, '32px system-ui, "Microsoft YaHei", sans-serif', 50, 7);
     } else if (block.type === 'quote') {
       drawBlock(`❝  ${collaborationInlineText(block.spans)}`, 'italic 31px system-ui, "Microsoft YaHei", sans-serif', 49, 10, '#64748b');
-    } else if (block.type === 'code') {
+    } else if (block.type === 'code' || block.type === 'svg') {
       const codeLines = block.text.split('\n');
       for (const line of codeLines) drawBlock(line || ' ', '27px ui-monospace, Consolas, "Microsoft YaHei", monospace', 43, 0, '#334155');
       y += 12;
@@ -353,7 +369,7 @@ export interface ParsedArtifactRequest {
 }
 
 const ARTIFACT_BLOCK = /```artifact\s*\n([\s\S]*?)```/gi;
-const ALLOWED_FORMATS = new Set<CollaborationArtifactFormat>(['txt', 'md', 'html', 'json', 'docx', 'pdf']);
+const ALLOWED_FORMATS = new Set<CollaborationArtifactFormat>(['txt', 'md', 'html', 'svg', 'json', 'docx', 'pdf']);
 
 export const parseArtifactBlocks = (response: string): { visibleText: string; artifacts: ParsedArtifactRequest[] } => {
   const artifacts: ParsedArtifactRequest[] = [];
@@ -387,6 +403,7 @@ const artifactMimeType = (format: CollaborationArtifactFormat): string => {
   if (format === 'pdf') return 'application/pdf';
   if (format === 'docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   if (format === 'html') return 'text/html;charset=utf-8';
+  if (format === 'svg') return 'image/svg+xml;charset=utf-8';
   if (format === 'json') return 'application/json;charset=utf-8';
   if (format === 'md') return 'text/markdown;charset=utf-8';
   return 'text/plain;charset=utf-8';
@@ -399,6 +416,7 @@ export const materializeArtifact = async (
   let blob: Blob;
   if (request.format === 'docx') blob = await createDocxBlob(request.content, request.title);
   else if (request.format === 'pdf') blob = await createPdfBlob(request.content, request.title);
+  else if (request.format === 'svg') blob = createSvgFileBlob(request.content);
   else blob = new Blob([request.content], { type: artifactMimeType(request.format) });
   const assetId = collaborationId('asset');
   return {

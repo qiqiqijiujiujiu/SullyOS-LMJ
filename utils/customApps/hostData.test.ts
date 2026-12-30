@@ -192,8 +192,21 @@ describe('请求本身', () => {
     expect(meta).toEqual({ appId: 'custom-app', appName: '小测验（自定义 App）', charId: 'c1', charName: '阿澄', purpose: '自定义 App · 出题' });
   });
 
+  it('输出上限跟随对话 API 的设置，App 只能要得更少', async () => {
+    // 没设时按 8000，App 不传就用它
+    await host().generate(request({ maxTokens: undefined }));
+    expect(sentBody().max_tokens).toBe(8000);
+    state.apiConfig = { ...state.apiConfig, maxTokens: 12000 };
+    await host().generate(request({ maxTokens: undefined }));
+    expect(sentBody().max_tokens).toBe(12000);
+    await host().generate(request({ maxTokens: 999_999 }));
+    expect(sentBody().max_tokens).toBe(12000);
+    await host().generate(request({ maxTokens: 300 }));
+    expect(sentBody().max_tokens).toBe(300);
+  });
+
   it('用途名冒充内置前缀也不会被本机生成统计认成查手机', async () => {
-    await host().generate(request({ purpose: { id: 'x', label: '生成自定义应用·微信', trigger: 'user' } }));
+    await host().generate(request({ purpose: { id: 'x', label: '生成虚构应用·微信', trigger: 'user' } }));
     const meta = mocks.safeFetchJson.mock.calls[0][4];
     expect(localGenPurposeLabel(meta.purpose)).not.toBe('查手机');
   });
@@ -237,7 +250,7 @@ describe('写入的 AI 判断', () => {
     const text = sentText();
     expect(text).toContain('WRITE_TEXT_MARK');
     // 目标说明由宿主拼，带角色名字
-    expect(text).toContain('往与「阿澄」的私聊里，以「阿澄」的名义发一条消息');
+    expect(text).toContain('在与「阿澄」的私聊中，以「阿澄」的名义发送一条消息');
     for (const mark of ['角色设定正文', ...USER_MARKS, ...MEMORY_MARKS]) expect(text).not.toContain(mark);
     expect(mocks.loadCharacterContextMessages).not.toHaveBeenCalled();
     expect(mocks.injectMemoryPalace).not.toHaveBeenCalled();

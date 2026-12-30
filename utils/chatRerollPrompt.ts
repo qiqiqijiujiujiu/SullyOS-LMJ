@@ -3,14 +3,19 @@ import type { DraftBubble } from './chatTurnRevision';
 
 export function describeRevisionBubble(row: DraftBubble): string {
     if (row.type === 'emoji') return `[[SEND_EMOJI: ${row.metadata?.stickerName || '表情包'}]]`;
-    if (row.type === 'html_card') return `[html]${row.metadata?.htmlSource ?? row.content}[/html]`;
+    if (row.type === 'html_card') {
+        if (row.metadata?.cardKind === 'svg' && row.metadata?.svgSource) {
+            return `\`\`\`svg\n${row.metadata.svgSource}\n\`\`\``;
+        }
+        return `[html]${row.metadata?.htmlSource ?? row.content}[/html]`;
+    }
     const parts = row.content.split(/\s*%%BILINGUAL%%\s*/);
     return parts.length === 2 ? `<翻译><原文>${parts[0]}</原文><译文>${parts[1]}</译文></翻译>` : row.content;
 }
 
 export function buildChatRerollPrompt(originals: Message[], guidance = '', targetIds?: number[]): string {
     const positions = originals.flatMap((row, index) => targetIds?.includes(row.id) ? [index + 1] : []);
-    const draft = originals.map(row => ['text', 'emoji', 'html_card'].includes(row.type)
+    const draft = originals.map(row => ['text', 'emoji', 'html_card', 'app_shortcut_card'].includes(row.type)
         ? describeRevisionBubble(row) : '[' + row.type + ']');
     return [
         '【本轮重新生成 · 临时说明】用户点击了重新生成。请回到原回复发出前的对话现场，沿用当前角色、聊天历史、关系和输出格式，回应当时的话题。',

@@ -22,6 +22,7 @@ import { ContextBuilder } from './context';
 import { injectMemoryPalace } from './memoryPalace/pipeline';
 import { palaceRecallInputKey, renderSmartContextGuidance, type PreparedPalaceRecall } from './memoryPalace/smartContext';
 import { BILINGUAL_TAIL_REMINDER, buildChatOutputStylePrompt } from './chatOutputStylePrompt';
+import type { HtmlPromptStyle } from './htmlPrompt';
 import { buildMcdMiniAppContextBlock } from './mcdToolBridge';
 import type { McdMiniAppSnapshot } from './mcdToolBridge';
 import { buildLuckinMiniAppContextBlock, buildLuckinChatSystemBlock } from './luckinToolBridge';
@@ -40,6 +41,7 @@ import { loadCollaborationFileCabinetBlock } from '../features/collaboration/cha
 import { buildSARUserSurfaceRequest, selectSARUserSurfaceTargets } from './vrWorld/sarUserSurface';
 import { getSARModuleRuntimePlan } from './vrWorld/sarModuleRuntime';
 import type { WorldbookSceneId } from './worldbookScenes';
+import { loadCustomAppChatPrompt } from './customApps/shortcuts';
 
 export { cleanApiMessages, flattenImageContentParts } from './promptMessageCleanup';
 
@@ -111,7 +113,8 @@ export interface BuildChatPayloadInput {
 
     // 模式开关
     translationConfig?: TranslationConfig | { enabled: boolean; sourceLang: string; targetLang: string };
-    htmlMode?: { enabled: boolean; customPrompt?: string };
+    htmlMode?: { enabled: boolean; customPrompt?: string; promptStyle?: HtmlPromptStyle };
+    svgMode?: { enabled: boolean; customPrompt?: string };
     thinkingChain?: ThinkingChainSettings;
     /** 可选识图 API：开启后先把图片持久化转写为 [图片：描述]，主模型只接收文字。 */
     visionApiConfig?: VisionApiConfig;
@@ -167,6 +170,7 @@ export interface BuildChatPayloadResult {
         luckinChatActive: boolean;
         mcpChatActive: boolean;
         htmlActive: boolean;
+        svgActive?: boolean;
         thinkingActive: boolean;
         sarModuleActive: boolean;
         promptBuildSkipped: boolean;
@@ -257,7 +261,7 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
     const {
         userProfile, groups, historyMsgs, contextLimit,
         realtimeConfig, innerState,
-        translationConfig, htmlMode, thinkingChain, mcdMiniSnap, luckinMiniSnap, luckinChat,
+        translationConfig, htmlMode, svgMode, thinkingChain, mcdMiniSnap, luckinMiniSnap, luckinChat,
     } = input;
     // 角色可见性必须在统一载荷层再次收口。UI 聊天、1.0 本地主动消息、2.0 推送、
     // 彼方/小小窝等调用方各自维护筛选很容易漏掉一条路径；一旦把全量表情传进来，
@@ -302,7 +306,7 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
         const prepared = await prepare('vision',()=>materializeVisionDescriptions(
             [...uniqueMessages.values()],
             input.visionApiConfig,
-            { ...visionAppMeta, charId: char.id, charName: char.name, purpose: '识图' }, stickerVision,
+            { ...visionAppMeta, charId: char.id, charName: char.name, purpose: '识图' }, stickerVision, input.signal,
         ));
         const preparedById = new Map(prepared.map(message => [message.id, message]));
         historyMsgsForPrompt = selectedHistory.map(message => preparedById.get(message.id) || message);
@@ -339,6 +343,7 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
                 luckinChatActive: false,
                 mcpChatActive: false,
                 htmlActive: false,
+                svgActive: false,
                 thinkingActive: false,
                 sarModuleActive: false,
                 promptBuildSkipped: true,
@@ -433,10 +438,10 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
         : '';
     const sarEnvelopeActive = sarModulePlan?.requiresEnvelope === true;
 
-    const { prompt: outputStylePrompt, bilingualActive, htmlActive, thinkingActive } = buildChatOutputStylePrompt({
+    const { prompt: outputStylePrompt, bilingualActive, htmlActive, svgActive, thinkingActive } = buildChatOutputStylePrompt({
         charName: char.name,
         userName: userProfile?.name,
-        ...(!input.appPrompt ? { translationConfig, htmlMode, thinkingChain, sarEnvelopeActive } : {}),
+        ...(!input.appPrompt ? { translationConfig, htmlMode, svgMode, thinkingChain, sarEnvelopeActive } : {}),
     });
     systemPrompt += outputStylePrompt;
 
@@ -460,7 +465,7 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
         }
     }
 
-    // ── 9c. 瑞幸聊天点单模式 (角色直接调真实工具；含实时定位/会话状态 → 易变尾段) ──
+    // ── 9c. 瑞幸聊天点单模式 (角色直接调真实工具；含选定位置的名称和会话状态 → 易变尾段；坐标不进提示词，见 utils/luckinLocation.ts) ──
     const luckinChatActive = !!luckinChat?.active;
     if (luckinChatActive) {
         const block = buildLuckinChatSystemBlock(luckinChat, recentMsgsHint, userProfile?.name || '用户');
@@ -481,6 +486,15 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
         if (block) {
             systemPrompt += block;
         }
+    }
+
+    // ── 9e. 自定义 App 供角色使用（docs/custom-apps.md「供角色使用」） ──
+    // 只给私聊：别的调用方（协同、家园、同行、桌宠、彼方、哔哔、QQ 桥）的回复不解析快捷方式标签。
+    // 清单几轮不变进稳定段，状态进易变尾段。即时对话的 Worker 不补这两块，所以不看 timelyByWorker。
+    if (input.scene === 'chat.private' && !input.appPrompt) {
+        const { shortcuts, status } = await loadCustomAppChatPrompt({ scene: 'chat.private', characterId: char.id });
+        if (shortcuts) systemPrompt += `\n\n${shortcuts}\n`;
+        if (status) volatileTail += `\n\n${status}\n`;
     }
 
     // ── 10. recency 钢印归位 + 组装 fullMessages ─────────
@@ -595,6 +609,6 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
             trace: recallTrace,
             inputKey: palaceRecallInputKey(char, recentMsgsHint, userProfile?.name, input.recallQueryHint),
         },
-        flags: { bilingualActive, mcdActive, luckinActive, luckinChatActive, mcpChatActive, htmlActive, thinkingActive, sarModuleActive: !!sarModuleBlock, promptBuildSkipped: false },
+        flags: { bilingualActive, mcdActive, luckinActive, luckinChatActive, mcpChatActive, htmlActive, svgActive, thinkingActive, sarModuleActive: !!sarModuleBlock, promptBuildSkipped: false },
     };
 }

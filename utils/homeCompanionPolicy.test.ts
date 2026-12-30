@@ -4,7 +4,7 @@ import {quietCompanion} from './homeCompanion';
 const mocks=vi.hoisted(()=>({read:vi.fn(),save:vi.fn(),plates:vi.fn()}));
 vi.mock('./db',()=>({DB:{getAssetRaw:mocks.read,saveAssetRaw:mocks.save}}));
 vi.mock('./memoryPalace/db',()=>({RoomPlateDB:{getByCharId:mocks.plates}}));
-vi.mock('./safeApi',()=>({safeResponseJson:(r:Response)=>r.json()}));
+vi.mock('./safeApi',()=>({safeFetchJson:async(url:string,init:any)=>(await fetch(url,init)).json()}));
 const char={id:'c',name:'C',memoryPalaceEnabled:true} as any,user={name:'U'} as any,api={baseUrl:'https://example.test/v1',model:'fake',apiKey:'test'} as any;
 const policy={approach:.8,follow:.4,sit:.6,warmth:.9};
 let fetcher:ReturnType<typeof vi.fn>;
@@ -16,3 +16,18 @@ it('does not cache malformed output or an aborted result',async()=>{fetcher.mock
 it('empty plates never generate invented relationship tendencies',async()=>{mocks.plates.mockResolvedValue([]);expect(await loadCompanionPolicy(char,user,api,new AbortController().signal)).toEqual(quietCompanion);expect(fetcher).not.toHaveBeenCalled();});
 
 it('local-only accompaniment never requests interpretation even with API configured',async()=>{expect(await loadCompanionPolicy(char,user,api,new AbortController().signal,true)).toEqual(quietCompanion);expect(fetcher).not.toHaveBeenCalled();});
+
+it('respects roomPlateInjectionVisibility and skips hidden plates',async()=>{
+ mocks.plates.mockResolvedValue([
+  {room:'user_room',entries:[{text:'怕黑'}]},
+  {room:'bedroom',entries:[{text:'喜欢靠得很近'}]},
+ ]);
+ expect(await loadCompanionPolicy({...char,roomPlateInjectionVisibility:{user_room:false,bedroom:false}},user,api,new AbortController().signal)).toEqual(quietCompanion);
+ expect(fetcher).not.toHaveBeenCalled();
+
+ await loadCompanionPolicy({...char,roomPlateInjectionVisibility:{user_room:true,bedroom:false}},user,api,new AbortController().signal);
+ expect(fetcher).toHaveBeenCalledOnce();
+ const body=String(fetcher.mock.calls[0][1]?.body||'');
+ expect(body).toContain('怕黑');
+ expect(body).not.toContain('喜欢靠得很近');
+});

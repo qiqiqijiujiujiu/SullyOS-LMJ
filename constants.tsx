@@ -2,7 +2,7 @@ import React from 'react';
 import BibiIcon from './components/os/BibiIcon';
 import SpaceManagerIcon from './components/os/SpaceManagerIcon';
 import { AppConfig, AppID } from './types';
-import { packageHas } from './utils/iosPackage';
+import { packageHas, type PackageFeature } from './utils/iosPackage';
 import {
   PawPrint,
   UserCircle,
@@ -41,8 +41,10 @@ import {
   Wrench,
   HouseLine,
   BookOpenUser,
+  MicrophoneStage,
   SquaresFour,
   Leaf,
+  Storefront,
 } from '@phosphor-icons/react';
 
 // SVG 图标库 - Phosphor Icons
@@ -88,11 +90,31 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   CharCreatorDev: ({ className }) => <Wrench className={className} weight="regular" />,
   WorldHome: ({ className }) => <HouseLine className={className} weight="regular" />,
   ReadingRoom: ({ className }) => <BookOpenUser className={className} weight="regular" />,
+  CharacterCover: ({ className }) => <MicrophoneStage className={className} weight="regular" />,
   AppManager: ({ className }) => <SquaresFour className={className} weight="regular" />,
+  AppMarket: ({ className }) => <Storefront className={className} weight="regular" />,
   LifeRecord: ({ className }) => <Leaf className={className} weight="regular" />,
 };
 
-export const INSTALLED_APPS: AppConfig[] = [
+/**
+ * 只有部分构建带的 App 和它所属的功能，新增这类 App 只登记在这里：桌面清单、能不能打开、
+ * 分享来的模板组件怎么处理、世界书场景（utils/worldbookSceneEditing.ts）都由它推出（docs/ios-package.md）。
+ */
+const APP_FEATURES: Partial<Record<AppID, PackageFeature>> = {
+  [AppID.XhsFreeRoam]: 'xiaohongshu',
+  [AppID.XhsStock]: 'xiaohongshu',
+  [AppID.AppMarket]: 'customApps',
+  [AppID.CustomApp]: 'customApps',
+};
+
+/** 这份构建能不能进这个 App。不带的 App 不只是桌面上没图标：快捷导航、旧数据或别处直接打开也不进去，OSContext 的 openApp 用它拦。 */
+export const isAppInPackage = (appId: AppID): boolean => {
+  const feature = APP_FEATURES[appId];
+  return !feature || packageHas(feature);
+};
+
+/** 所有构建的内置 App。 */
+const ALL_APPS: AppConfig[] = [
   { id: AppID.Character, name: '神经链接', icon: 'Character', color: 'indigo' },
   { id: AppID.MemoryPalace, name: '记忆宫殿', icon: 'MemoryPalace', color: 'violet' },
   { id: AppID.Chat, name: 'Message', icon: 'Chat', color: 'green' },
@@ -118,17 +140,15 @@ export const INSTALLED_APPS: AppConfig[] = [
   { id: AppID.Game, name: 'TRPG', icon: 'Game', color: 'orange' },
   { id: AppID.Novel, name: '笔友会', icon: 'Novel', color: 'amber' },
   { id: AppID.Songwriting, name: '写歌', icon: 'Songwriting', color: 'fuchsia' },
+  { id: AppID.CharacterCover, name: '翻唱室', icon: 'CharacterCover', color: 'rose' },
   { id: AppID.VRWorld, name: '彼方', icon: 'VRWorld', color: 'indigo' },
   { id: AppID.Schedule, name: '时光契约', icon: 'Schedule', color: 'cyan' },
   { id: AppID.Worldbook, name: '世界书', icon: 'Worldbook', color: 'indigo' },
   { id: AppID.HotNews, name: '热点', icon: 'HotNews', color: 'red' },
   { id: AppID.FAQ, name: '使用帮助', icon: 'FAQ', color: 'indigo' },
   { id: AppID.Gallery, name: '相册', icon: 'Gallery', color: 'orange' },
-  // iOS 包不带小红书，两个 App 不进桌面（docs/ios-package.md）；openApp 里另有一道闸。
-  ...(packageHas('xiaohongshu') ? [
-    { id: AppID.XhsFreeRoam, name: '自由活动', icon: 'XhsFreeRoam', color: 'rose' },
-    { id: AppID.XhsStock, name: '小红书图库', icon: 'XhsStock', color: 'red' },
-  ] : []),
+  { id: AppID.XhsFreeRoam, name: '自由活动', icon: 'XhsFreeRoam', color: 'rose' },
+  { id: AppID.XhsStock, name: '小红书图库', icon: 'XhsStock', color: 'red' },
   { id: AppID.Appearance, name: '外观', icon: 'Appearance', color: 'slate' },
   { id: AppID.Settings, name: '设置', icon: 'Settings', color: 'slate' },
   { id: AppID.Guidebook, name: '攻略本', icon: 'Guidebook', color: 'slate' },
@@ -139,17 +159,12 @@ export const INSTALLED_APPS: AppConfig[] = [
   { id: AppID.AppManager, name: '应用管理', icon: 'AppManager', color: 'slate' },
   { id: AppID.CharCreatorDev, name: '捏脸·开发', icon: 'CharCreatorDev', color: 'amber' }, // 仅开发模式显示（Launcher 过滤）
   { id: AppID.SpaceManager, name: '空间管家', icon: 'SpaceManager', color: 'violet' },
+  { id: AppID.AppMarket, name: '应用市场', icon: 'AppMarket', color: 'blue' },
   // { id: AppID.QQBridge, name: 'QQ 桥', icon: 'QQBridge', color: 'sky' }, // Hidden temporarily
 ];
 
-/**
- * 这份构建能不能进这个 App。iOS 包不带的 App 不只是桌面上没图标：快捷导航、旧数据或别处直接打开也不进去
- * （docs/ios-package.md）。OSContext 的 openApp 用它拦。
- */
-export const isAppInPackage = (appId: AppID): boolean => {
-  if (appId === AppID.XhsFreeRoam || appId === AppID.XhsStock) return packageHas('xiaohongshu');
-  return true;
-};
+/** 这份构建带的内置 App。 */
+export const INSTALLED_APPS: AppConfig[] = ALL_APPS.filter(app => isAppInPackage(app.id));
 
 /** 只在开发模式显示的 App：桌面（apps/Launcher.tsx）在开发模式外隐藏它们。 */
 export const DEV_ONLY_APP_IDS: ReadonlySet<string> = new Set([AppID.CharCreatorDev]);
@@ -160,6 +175,14 @@ export const DEV_ONLY_APP_IDS: ReadonlySet<string> = new Set([AppID.CharCreatorD
  */
 export const LAUNCHER_WIDGET_ALLOWED_APPS: readonly string[] = INSTALLED_APPS
   .filter(app => !DEV_ONLY_APP_IDS.has(app.id))
+  .map(app => app.id);
+
+/**
+ * 别的构建有、这份构建不带的 App。模板可能是从那边分享来的：open 填了它们时照常收下、原样保留，在这份构建里点击不起作用，
+ * 不因为一项 open 让整份模板装不上。
+ */
+export const LAUNCHER_WIDGET_OMITTED_APPS: readonly string[] = ALL_APPS
+  .filter(app => !isAppInPackage(app.id))
   .map(app => app.id);
 
 // 桌面上没有图标、但仍能从别处进去的 App。使用统计要靠这份补上中文名——

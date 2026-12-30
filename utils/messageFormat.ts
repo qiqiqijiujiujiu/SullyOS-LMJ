@@ -12,9 +12,11 @@
  */
 
 import { formatContractCardForContext } from './contractCard';
-import type { Message, Emoji } from '../types';
+import type { Message, Emoji, VRCardMeta } from '../types';
+import { libraryCardPrompt } from './vrWorld/libraryCard';
 import { formatLifeSimResetCardForContext } from './lifeSimChatCard';
 import { formatQixiEventCardForContext, tryParseQixiEventChatCard } from './qixiChatCard';
+import { christmasWishTag, formatChristmasEventCardForContext, tryParseChristmasEventChatCard } from './christmasChatCard';
 import { formatTransferRecord } from './transferFormat';
 import { formatStatCount } from './videoParser';
 import {secretNoteContext} from './secretNote';
@@ -117,6 +119,7 @@ export function normalizeMessageContent(
     userName: string,
 ): string {
     const type = msg.type as string;
+    if (type === 'vr_card') return libraryCardPrompt(typeof msg.content === 'string' ? msg.content : '', msg.metadata as VRCardMeta | undefined);
     if (type === 'contract_card') return msg.metadata?.contractCard
         ? formatContractCardForContext(msg.metadata.contractCard, undefined, charName, userName) : '[时光契约卡片]';
     if (type === 'secret_note') return secretNoteContext(msg.content);
@@ -161,6 +164,8 @@ export function normalizeMessageContent(
             }
             const qixiCard = tryParseQixiEventChatCard(card);
             if (qixiCard) return formatQixiEventCardForContext(qixiCard, 'archive');
+            const christmasCard = tryParseChristmasEventChatCard(card);
+            if (christmasCard) return formatChristmasEventCardForContext(christmasCard, 'archive');
             if (card?.type === 'guidebook_card') {
                 const diff = (card.finalAffinity ?? 0) - (card.initialAffinity ?? 0);
                 return `[攻略本游戏结算] ${charName}和${userName}玩了一局"攻略本"恋爱小游戏（${card.rounds || '?'}回合）。结局：「${card.title || '???'}」 好感度变化：${card.initialAffinity} → ${card.finalAffinity}（${diff >= 0 ? '+' : ''}${diff}） ${charName}的评语：${card.charVerdict || '无'} ${charName}对${userName}的新发现：${card.charNewInsight || '无'}`;
@@ -202,10 +207,16 @@ export function normalizeMessageContent(
         return `[系统] ${msg.content}`;
     }
 
-    // HTML 卡片：上下文 / 归档 / palace 都只看到剥离 HTML 后的纯文字摘要，
-    // 避免 270px 的视觉 div 把上下文 token 全占了 + LLM 误把 HTML 当正经分析对象。
+    // HTML / SVG 卡片：上下文 / 归档 / palace 都只看到剥离代码后的纯文字摘要，
+    // 避免视觉源码把上下文 token 全占了 + LLM 误把源码当正经分析对象。
     if (type === 'html_card') {
         const meta: any = msg.metadata || {};
+        if (meta.cardKind === 'svg') {
+            const preview = (typeof meta.svgTextPreview === 'string' && meta.svgTextPreview)
+                ? meta.svgTextPreview
+                : (typeof msg.content === 'string' ? msg.content.replace(/^\[SVG\s*矢量图\]\s*/, '') : '');
+            return preview ? `[SVG 矢量图] ${preview}` : '[SVG 矢量图]';
+        }
         const preview = (typeof meta.htmlTextPreview === 'string' && meta.htmlTextPreview)
             ? meta.htmlTextPreview
             : (typeof msg.content === 'string' ? msg.content.replace(/^\[HTML卡片\]\s*/, '') : '');
@@ -216,8 +227,18 @@ export function normalizeMessageContent(
     // "[音乐卡片]" 这种没信息量的占位，丢掉"谁因为什么歌做了什么"的语义
     if (type === 'music_card') {
         const song = msg.metadata?.song as { name?: string; artists?: string } | undefined;
-        const intent = msg.metadata?.intent as 'join' | 'add' | 'join_and_add' | 'comment_share' | undefined;
+        const intent = msg.metadata?.intent as 'join' | 'add' | 'join_and_add' | 'comment_share' | 'cover_share' | undefined;
         const addedTo = msg.metadata?.addedToPlaylistTitle as string | undefined;
+        if (intent === 'cover_share') {
+            const cw = msg.metadata?.coverWork as { kind?: 'cover' | 'original'; characterName?: string; note?: string; shareNote?: string } | undefined;
+            const sender = msg.role === 'user' ? userName : charName;
+            const kindLabel = cw?.kind === 'original' ? '原创演唱' : '翻唱';
+            const singer = cw?.characterName || charName;
+            const songName = song?.name ? `《${song.name}》` : '一首歌';
+            const origPart = cw?.note ? `（${cw.note}）` : '';
+            const notePart = cw?.shareNote ? `，附言：「${cw.shareNote}」` : '';
+            return `[翻唱室分享卡片] ${sender}分享了${singer}的${kindLabel}${songName}${origPart}${notePart}`;
+        }
         if (intent === 'comment_share' && msg.metadata?.comment?.content) {
             const c = msg.metadata.comment as { content: string; userName?: string; likedCount?: number; note?: string };
             const sender = msg.role === 'user' ? userName : charName;
@@ -407,6 +428,9 @@ export function normalizeMessageContent(
             `[SAR判定边界] 「${title}」造成的外显是实际发生、可以记住和回应的经历；但外显措辞不代表真实内心、事实、永久人格、长期偏好或关系变化。`,
         ].filter(Boolean).join('\n');
     }
+
+    const wishTag = christmasWishTag(msg);
+    if (wishTag && msg.content) return `${wishTag} ${msg.content}`;
 
     // 默认：text / 未知类型 → 用 content
     return msg.content || '';

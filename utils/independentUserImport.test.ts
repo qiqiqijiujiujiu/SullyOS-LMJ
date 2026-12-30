@@ -5,13 +5,15 @@ import { commitSpaceRows, readSpaceStore } from './userSpaceData';
 import { listUserSpaces, saveUserSpaces, readSpaceLocal } from './userSpaces';
 import { importUserSpaces } from './userSpaceBackup';
 import { importLegacyAsIndependentUser } from './legacyIndependentUserImport';
-import { writeV2Backup, openLegacyBackup, pendingBackupField } from './backupFormat';
+import { LEGACY_MARKET_KEY, MARKET_RECORD_ID } from './vrWorld/marketStore';
+import { openLegacyBackup, pendingBackupField } from './backupFormat';
 import { openBackupZip } from './backupZipReader';
 import { remapIndependentUser } from './independentUserImport';
 import { openCollaborationSpace } from '../features/collaboration/store';
 import * as activeMsgStore from './activeMsgStore';
 import * as spaceData from './userSpaceData';
 import * as archiveWriter from './backupArchiveWriter';
+import { writeV2Backup } from '../test/fixtures/legacyBackupWriter';
 
 beforeEach(async () => {
     localStorage.clear();
@@ -23,6 +25,35 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+it.each(['单人存档', '旧镜像', '多用户旧键'] as const)('迁入%s时市场进新用户主库，角色、账本和已送达引用一起换号', async source => {
+    const market = { accounts: { same: { balance: 30 } }, inventory: [{ ownerId: 'same' }],
+        ledger: [{ text: 'same', participants: ['same'], deliveredTo: ['same'] }] };
+    const raw = JSON.stringify(market);
+    const sourceCharacters = [{ id: 'same', name: '角色' }];
+    const original = await openSpaceDB('default');
+    await commitSpaceRows(original, { vr_settings: [{ id: MARKET_RECORD_ID, raw: '原用户存档' }] });
+    const zip = source === '多用户旧键' ? await archive() : null;
+    if (zip) {
+        const manifest = JSON.parse(await zip.file('user-spaces.json')!.async('string'));
+        manifest.spaces[0].local[LEGACY_MARKET_KEY] = raw;
+        zip.file('user-spaces.json', JSON.stringify(manifest));
+    }
+    const [space] = zip ? await importUserSpaces(zip, false, { asNewUsers: true }) : await importLegacyAsIndependentUser({
+        characters: sourceCharacters,
+        assets: [{ id: 'ls_mirror_v1', data: { data: { [LEGACY_MARKET_KEY]: source === '旧镜像' ? raw : '旧值' } } }],
+        ...(source === '单人存档' ? { sarLocalState: { version: 1, fishingMarket: market } } : {}),
+    } as any, null);
+    const db = await openSpaceDB(space.id);
+    const [{ id }] = await readSpaceStore(db, 'characters');
+    expect(id).not.toBe('same');
+    const [record] = await readSpaceStore(db, 'vr_settings');
+    expect(record.id).toBe(MARKET_RECORD_ID);
+    expect(JSON.parse(record.raw)).toEqual({ accounts: { [id]: { balance: 30 } }, inventory: [{ ownerId: id }],
+        ledger: [{ text: 'same', participants: [id], deliveredTo: [id] }] });
+    expect(readSpaceLocal(space.id)[LEGACY_MARKET_KEY]).toBeUndefined();
+    expect(await readSpaceStore(original, 'vr_settings')).toEqual([{ id: MARKET_RECORD_ID, raw: '原用户存档' }]);
+});
+
 async function archive(mode = 'full', malformed = false) {
     const zip = new JSZip();
     const stores: Record<string, string[]> = {};
@@ -31,7 +62,8 @@ async function archive(mode = 'full', malformed = false) {
             chatBackground: 'blobref:img_missing', videoAvatar: { format: 'vrm', assetId: 'model_same' },
             awayMessage: { enabled: true, delayMinutes: 120 },
             memories: [{ id: 'long-term', content: 'same' }], activeMsg2Config: { enabled: true, instantChatEnabled: true, tasks: [{ id: 'cloud-task' }], lastSyncedAt: 9 } }],
-        user_profile: [{ id: 'me', name: '迁入用户', perCharAvatars: { same: 'blobref:img_same' } }],
+        user_profile: [{ id: 'me', name: '迁入用户', perCharAvatars: { same: 'blobref:img_same' },
+            libraryPortraits: { same: { mirror: { image: 'blobref:img_same', x: .12, y: 0, zoom: 2 } } } }],
         messages: [{ id: 1, charId: 'same', senderName: 'same', type: 'text', content: 'same' }, {id:2, charId:'same', type:'contract_card',role:'assistant', metadata:{contractCard:{entryId:'appointment-task',action:'pact_witness',entryKind:'appointment',body:'same',author:'char',title:'same'}}}, {id:3,charId:'same',type:'contract_card',role:'assistant',metadata:{contractCard:{entryId:'proposal',action:'anniversary_note',entryKind:'anniversary',author:'char',title:'same',body:'留言'}}}, { id: 4, charId: 'npc_7b0e2c4a-0000-4000-8000-000000000001', groupId: 'group', role: 'assistant', type: 'text', content: 'same' }],
         groups: [{ id: 'group', memberIds: ['same'], npcs: [{ id: 'npc_7b0e2c4a-0000-4000-8000-000000000001', name: 'same', persona: 'same', createdAt: 1, avatar: 'blobref:img_same' }] }],
         bank_data: [{ id: 'main_state', shop: { staff: [{ id: 'barista', ownerCharId: 'same' }],
@@ -91,6 +123,9 @@ it('migrates a complete user with colliding character/media IDs, preserving hist
     expect((await readSpaceStore(db, 'tasks'))[0]).toMatchObject({ createdBy:'char',witnessMessageId:note.id,startDate:'2026-12-31',timeSlot:'晚上',pactKind:'appointment',witnessNote:'same',supervisorId: char.id, appointment: { charId: char.id, activity: 'same' } });
     expect((await readSpaceStore(db, 'anniversaries'))[0]).toMatchObject({thoughtMessageId:3,aiThought:'留言',coverImage:char.avatar, charId: char.id, proposedAppointment: { charId: char.id, activity: 'same' } });
     expect((await readSpaceStore(db, 'daily_schedule'))[0].id).toBe(`${char.id}_2026-11-07`);
+    expect((await readSpaceStore(db, 'user_profile'))[0].libraryPortraits).toEqual({
+        [char.id]: { mirror: {image:char.avatar, x:.12, y:0, zoom:2} },
+    });
     expect((await readSpaceStore(db, 'user_profile'))[0].perCharAvatars).toEqual({ [char.id]: char.avatar });
     expect(await (await DB.getBlobAsset(char.avatar.slice(8)))!.text()).toBe('new-image');
     expect(await (await DB.getBlobAsset(char.videoAvatar.assetId))!.text()).toBe('new-model');
@@ -364,7 +399,7 @@ it('aborts a legacy migration when the backup file itself stops being readable, 
     const error = await importLegacyAsIndependentUser(data as any, zip, { onDamagedAsset }).catch(e => e);
     expect(error).toBeInstanceOf(DOMException);
     expect(error.name).toBe('NotReadableError');
-    expect(error.message).toContain('备份文件已经读不出来了');
+    expect(error.message).toContain('备份文件已无法读取');
     expect(onDamagedAsset).not.toHaveBeenCalled();
     expect(listUserSpaces()).toHaveLength(1);
 });

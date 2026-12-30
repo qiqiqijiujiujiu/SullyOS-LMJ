@@ -8,7 +8,15 @@ import {
 import type { PlateEntry, PlateRoom, RoomPlate } from '../../utils/memoryPalace/types';
 import { PLATE_ROOMS, PLATE_TITLES, PLATE_ENTRY_CAPS, PLATE_ENTRY_HARD_MAX_CHARS } from '../../utils/memoryPalace/types';
 import { ROOM_PLATES_UPDATED_EVENT, RoomPlateDB, mutatePlate } from '../../utils/memoryPalace/db';
+import {
+    resolveRoomPlateVisibility,
+    toggleRoomPlateVisibility,
+    type ResolvedRoomPlateVisibility,
+    type RoomPlateInjectionVisibility,
+} from '../../utils/memoryPalace/roomPlateVisibility';
 import { useConfirmDialog } from '../../hooks/useConfirmDialog';
+import { FIELD_CLASS } from '../os/fieldStyles';
+import Switch from '../os/Switch';
 
 /**
  * 房间门牌面板（神经链接 · 底色认知）— 淡紫梦境皮肤
@@ -29,7 +37,7 @@ const ROOM_HINT: Record<PlateRoom, string> = {
     user_room: '关于TA的稳定事实：家庭、居住、重要他人、雷区',
     self_room: '角色对自己的稳定认知',
     bedroom:   '关系的质地——只有现象，没有定义',
-    study:     '会什么、在学什么',
+    study:     '已掌握和正在学习的内容',
 };
 
 /** tag → 条目小图标（按包含匹配，兜底 Sparkle） */
@@ -67,9 +75,11 @@ const SectionDivider: React.FC = () => (
 interface RoomPlatePanelProps {
     charId: string;
     userName?: string;
+    visibility?: RoomPlateInjectionVisibility;
+    onChangeVisibility?: (next: ResolvedRoomPlateVisibility) => void;
 }
 
-const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => {
+const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName, visibility, onChangeVisibility }) => {
     const { requestConfirm, confirmDialog } = useConfirmDialog({ portal: true });
     const [plates, setPlates] = useState<Map<PlateRoom, RoomPlate>>(new Map());
     const [loading, setLoading] = useState(true);
@@ -152,7 +162,7 @@ const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => 
                 if (saved) setPlates(prev => new Map(prev).set(saved.room, saved));
             } catch (e) {
                 console.warn('[RoomPlatePanel] 门牌改动没存上', e);
-                setNotice('这次改动没能存进去，再试一次吧。');
+                setNotice('本次改动保存失败，请重试。');
             }
         };
         // 面板自己这条队还留着，但管的是**界面**而不是落库：收起编辑框那一刻要等这次
@@ -168,7 +178,7 @@ const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => 
             title: '删除门牌记录？',
             message: (
                 <div className="space-y-2">
-                    <p>删除后这条常驻认知不会再出现在每轮对话中：</p>
+                    <p>删除后，此常驻认知将不再出现在每轮对话中：</p>
                     <p className="text-xs text-slate-600 bg-slate-50 border border-slate-100 rounded-xl p-2.5 leading-relaxed">{entry.text}</p>
                 </div>
             ),
@@ -208,7 +218,7 @@ const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => 
                 updatedAt: Date.now(),
             };
         }).then(() => {
-            if (vanished) setNotice('刚改的那条在编辑期间已经被整理掉了，这次改写没有落到门牌上。');
+            if (vanished) setNotice('该条目在编辑期间已被自动整理移除，本次改写未保存至门牌。');
         });
     };
 
@@ -223,32 +233,82 @@ const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => 
     }
 
     const totalEntries = PLATE_ROOMS.reduce((s, r) => s + (plates.get(r)?.entries.length || 0), 0);
+    const resolvedVisibility = resolveRoomPlateVisibility(visibility);
+    const roomTitle = (room: PlateRoom) => (room === 'user_room' && userName ? `关于${userName}` : PLATE_TITLES[room]);
+    const visibleRooms = PLATE_ROOMS.filter(r => resolvedVisibility[r]);
+    const handleToggleRoom = (room: PlateRoom, nextEnabled: boolean) => {
+        onChangeVisibility?.(toggleRoomPlateVisibility(visibility, room, nextEnabled));
+    };
+    const visibilitySummary = visibleRooms.length === PLATE_ROOMS.length
+        ? '当前 4 个模块均会发给模型；关掉开关仅隐藏发送，不删除条目。'
+        : visibleRooms.length === 0
+            ? '当前已全部隐藏，每轮对话暂不向模型发送底色认知（条目仍保留）。'
+            : `当前仅发给模型：${visibleRooms.map(roomTitle).join('、')}（其余已隐藏，条目仍保留）。`;
 
     return (
         <div className="space-y-4 animate-fade-in pb-10">
             {/* 顶部说明卡 */}
             <div className="relative overflow-hidden bg-gradient-to-br from-white via-primary/5 to-primary/5 p-5 rounded-3xl border border-primary/15 shadow-[0_10px_35px_-18px_rgba(15,23,42,0.18)]">
                 <Feather size={72} weight="duotone" className="absolute -right-3 -bottom-4 text-primary/15 rotate-12 pointer-events-none" />
-                <div className="text-[10px] text-primary/50 uppercase tracking-[0.25em] font-bold">Resident Knowledge</div>
+                <div className="text-[11px] text-primary-text uppercase tracking-[0.25em] font-bold">Resident Knowledge</div>
                 <p className="text-xs text-slate-500 mt-2 leading-relaxed relative z-10">
-                    门牌是角色从相处中自己蒸馏出的常驻认知——事件盒封存、认知消化时自动整理，每轮对话都在场。
+                    门牌是角色从相处中自行蒸馏出的常驻认知，在事件盒封存、认知消化时自动整理，并参与每轮对话。
                 </p>
-                <p className="text-xs text-primary/65 mt-1.5 relative z-10">蒸馏的条目可以在这里改写或删除。</p>
+                <p className="text-xs text-primary-text mt-1.5 relative z-10">
+                    {onChangeVisibility ? visibilitySummary : '蒸馏的条目可在此改写或删除。'}
+                </p>
             </div>
 
             {notice && (
                 <div className="flex items-start gap-2 bg-amber-50 border border-amber-100 rounded-2xl px-4 py-3">
                     <p className="flex-1 text-xs text-amber-700 leading-relaxed">{notice}</p>
-                    <button onClick={() => setNotice(null)} className="shrink-0 text-[11px] font-bold text-amber-500 px-2 py-0.5">知道了</button>
+                    <button onClick={() => setNotice(null)} className="relative before:absolute before:-inset-y-2.5 before:-inset-x-1 before:content-[''] shrink-0 text-xs font-bold text-amber-700 px-2 py-0.5">知道了</button>
+                </div>
+            )}
+
+            {totalEntries === 0 && onChangeVisibility && (
+                <div className="bg-gradient-to-b from-white to-primary/5 rounded-3xl p-5 border border-primary/15 shadow-[0_8px_30px_-16px_rgba(15,23,42,0.14)] space-y-3">
+                    <div>
+                        <h3 className="text-sm font-bold text-slate-700">发给模型的模块</h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5">可提前设置哪些门牌参与每轮发送，门牌生成后立即按此处生效。</p>
+                    </div>
+                    <div className="space-y-2">
+                        {PLATE_ROOMS.map(room => {
+                            const title = roomTitle(room);
+                            const isVisible = resolvedVisibility[room];
+                            return (
+                                <div key={room} className="flex items-center gap-3 bg-white/80 rounded-2xl px-3.5 py-2.5 border border-primary/10">
+                                    <div className={`shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${isVisible ? 'bg-primary/10 text-primary' : 'bg-slate-100 text-slate-400'}`}>
+                                        {ROOM_ICON[room]}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="text-xs font-bold text-slate-700 truncate">{title}</div>
+                                        <div className="text-[11px] text-slate-500 truncate">{ROOM_HINT[room]}</div>
+                                    </div>
+                                    <div className="shrink-0 flex items-center gap-1.5">
+                                        <span className={`text-[11px] font-bold ${isVisible ? 'text-primary-text' : 'text-slate-500'}`}>
+                                            {isVisible ? '发给模型' : '已隐藏'}
+                                        </span>
+                                        <Switch
+                                            size="sm"
+                                            checked={isVisible}
+                                            onChange={next => handleToggleRoom(room, next)}
+                                            aria-label={`${title}发给模型`}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
                 </div>
             )}
 
             {totalEntries === 0 && (
                 <div className="text-center py-12 bg-gradient-to-b from-white to-primary/5 rounded-3xl border border-dashed border-primary/30">
                     <Sparkle size={28} weight="duotone" className="mx-auto text-primary/50 mb-3" />
-                    <p className="text-sm text-slate-400">门牌还是空的</p>
-                    <p className="text-xs text-slate-400 mt-2 max-w-xs mx-auto leading-relaxed">
-                        继续相处：事件盒被压缩/封存、或触发一次认知消化后，角色会自己把沉淀下来的认知写上门牌。
+                    <p className="text-sm text-slate-500">门牌暂无内容</p>
+                    <p className="text-xs text-slate-500 mt-2 max-w-xs mx-auto leading-relaxed">
+                        继续相处，待事件盒被压缩/封存或触发一次认知消化后，角色会自动将沉淀的认知写入门牌。
                     </p>
                 </div>
             )}
@@ -257,52 +317,72 @@ const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => 
                 const plate = plates.get(room);
                 const entries = plate?.entries || [];
                 if (entries.length === 0 && totalEntries === 0) return null;
-                const title = room === 'user_room' && userName ? `关于${userName}` : PLATE_TITLES[room];
+                const title = roomTitle(room);
+                const isVisible = resolvedVisibility[room];
                 return (
                     <React.Fragment key={room}>
                         {roomIdx > 0 && totalEntries > 0 && <SectionDivider />}
-                        <div className="bg-gradient-to-b from-white to-primary/5 rounded-3xl p-5 border border-primary/15 shadow-[0_8px_30px_-16px_rgba(15,23,42,0.14)]">
-                            {/* 区块头：圆形徽章 + 标题 + 容量 */}
+                        <div className={`bg-gradient-to-b from-white rounded-3xl p-5 border shadow-[0_8px_30px_-16px_rgba(15,23,42,0.14)] transition-colors ${isVisible ? 'to-primary/5 border-primary/15' : 'to-slate-50/90 border-slate-200/80'}`}>
+                            {/* 区块头：圆形徽章 + 标题 + 容量 + 发送开关 */}
                             <div className="flex items-center gap-3 mb-1">
-                                <div className="shrink-0 w-11 h-11 rounded-full bg-gradient-to-br from-primary/10 to-primary/15 border border-white shadow-inner flex items-center justify-center text-primary">
+                                <div className={`shrink-0 w-11 h-11 rounded-full border border-white shadow-inner flex items-center justify-center transition-colors ${isVisible ? 'bg-gradient-to-br from-primary/10 to-primary/15 text-primary' : 'bg-slate-100 text-slate-400'}`}>
                                     {ROOM_ICON[room]}
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                    <h3 className="text-[15px] font-bold text-slate-700 flex items-center gap-1.5">
-                                        {title}
-                                        <Sparkle size={11} weight="fill" className="text-primary/50" />
+                                    <h3 className={`text-[15px] font-bold flex items-center gap-1.5 ${isVisible ? 'text-slate-700' : 'text-slate-500'}`}>
+                                        <span className="truncate">{title}</span>
+                                        {isVisible && <Sparkle size={11} weight="fill" className="shrink-0 text-primary/50" />}
+                                        <span className="shrink-0 text-[11px] font-bold text-primary-text">{entries.length}/{PLATE_ENTRY_CAPS[room]}</span>
                                     </h3>
-                                    <p className="text-[10px] text-slate-400 truncate">{ROOM_HINT[room]}</p>
+                                    <p className="text-xs text-slate-500 truncate">{ROOM_HINT[room]}</p>
                                 </div>
-                                <span className="shrink-0 text-[11px] font-bold text-primary/50">{entries.length}/{PLATE_ENTRY_CAPS[room]}</span>
+                                {onChangeVisibility && (
+                                    <div className="shrink-0 flex items-center gap-1.5">
+                                        <span className={`text-[11px] font-bold whitespace-nowrap ${isVisible ? 'text-primary-text' : 'text-slate-500'}`}>
+                                            {isVisible ? '发给模型' : '已隐藏'}
+                                        </span>
+                                        <Switch
+                                            size="sm"
+                                            checked={isVisible}
+                                            onChange={next => handleToggleRoom(room, next)}
+                                            aria-label={`${title}发给模型`}
+                                        />
+                                    </div>
+                                )}
                             </div>
 
+                            {onChangeVisibility && !isVisible && (
+                                <div className="mt-2.5 text-[11px] text-slate-500 bg-slate-100/80 border border-slate-200/70 rounded-xl px-3 py-1.5">
+                                    已关闭发送 · 条目保留在此，不会发给模型
+                                </div>
+                            )}
+
                             {entries.length === 0 ? (
-                                <p className="text-xs text-slate-300 italic mt-3 ml-1">暂无条目</p>
+                                <p className="text-xs text-slate-500 italic mt-3 ml-1">暂无条目</p>
                             ) : (
-                                <ul className="space-y-2.5 mt-4">
+                                <ul className={`mt-3 divide-y divide-slate-100 transition-opacity ${isVisible ? '' : 'opacity-65'}`}>
                                     {entries.map((e: PlateEntry) => (
-                                        <li key={e.id} className="bg-white/80 rounded-2xl border border-primary/15 shadow-sm">
+                                        <li key={e.id}>
                                             {editing?.room === room && editing.entryId === e.id ? (
                                                 /* 编辑态：羽毛笔 + 取消/保存 */
-                                                <div className="p-3">
+                                                <div className="py-3">
                                                     <textarea
                                                         value={editing.draft}
                                                         onChange={ev => setEditing({ ...editing, draft: ev.target.value })}
                                                         autoFocus
                                                         rows={2}
-                                                        className="w-full bg-white border-2 border-primary/30 rounded-xl px-3 py-2 text-sm text-slate-700 resize-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 focus:outline-none"
+                                                        className={`${FIELD_CLASS} resize-none`}
                                                     />
                                                     <div className="flex items-center justify-between mt-2">
                                                         <Feather size={16} weight="duotone" className="text-primary/50 ml-1" />
                                                         <div className="flex gap-2">
-                                                            <button onClick={() => setEditing(null)} className="text-xs font-bold text-slate-400 px-4 py-1.5 rounded-xl bg-primary/5 border border-primary/20">取消</button>
-                                                            <button onClick={commitEdit} className="text-xs font-bold text-white px-5 py-1.5 rounded-xl bg-gradient-to-r from-primary to-primary shadow-md shadow-primary/20">保存</button>
+                                                            <button onClick={() => setEditing(null)} className="text-xs font-bold text-slate-600 px-4 py-1.5 rounded-xl bg-slate-100">取消</button>
+                                                            <button onClick={commitEdit} className="text-xs font-bold text-on-primary px-5 py-1.5 rounded-xl bg-primary-fill hover:bg-primary-fill-focus">保存</button>
                                                         </div>
                                                     </div>
                                                 </div>
                                             ) : (
-                                                <div className="flex items-start gap-2.5 p-3">
+                                                <div className="flex items-start gap-2.5 py-3">
                                                     {/* 条目图标（按 tag 匹配） */}
                                                     <div className="shrink-0 w-8 h-8 rounded-full bg-primary/5 border border-primary/15 flex items-center justify-center text-primary/70 mt-0.5">
                                                         {tagIcon(e.tag)}
@@ -315,19 +395,19 @@ const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => 
                                                         >
                                                             {e.text}
                                                         </p>
-                                                        <p className="text-[10px] text-primary/45 mt-1">
+                                                        <p className="text-[11px] text-slate-500 mt-1">
                                                             {fmtDate(e.firstLearnedAt)} · 得知{e.sourceCount > 1 ? ` · 印证 ${e.sourceCount} 次` : ''}
                                                         </p>
                                                     </div>
                                                     <div className="shrink-0 flex flex-col items-end gap-1.5">
                                                         {e.tag && (
-                                                            <span className="text-[10px] text-primary bg-primary/5 border border-primary/20 rounded-full px-2.5 py-0.5 whitespace-nowrap">
+                                                            <span className="text-[11px] text-primary-text bg-primary/5 border border-primary/20 rounded-full px-2.5 py-0.5 whitespace-nowrap">
                                                                 {e.tag}
                                                             </span>
                                                         )}
                                                         <button
                                                             onClick={() => setMenuEntryId(menuEntryId === e.id ? null : e.id)}
-                                                            className="text-primary/50 hover:text-primary p-0.5"
+                                                            className="relative before:absolute before:-inset-[9px] before:content-[''] text-primary-text p-0.5"
                                                             title="更多操作"
                                                         >
                                                             <DotsThree size={18} weight="bold" />
@@ -337,16 +417,16 @@ const RoomPlatePanel: React.FC<RoomPlatePanelProps> = ({ charId, userName }) => 
                                             )}
                                             {/* … 展开的操作行 */}
                                             {menuEntryId === e.id && !(editing?.entryId === e.id) && (
-                                                <div className="flex justify-end gap-2 px-3 pb-3 -mt-1 animate-fade-in">
+                                                <div className="flex justify-end gap-2 pb-3 -mt-1 animate-fade-in">
                                                     <button
                                                         onClick={() => { setMenuEntryId(null); setEditing({ room, entryId: e.id, draft: e.text }); }}
-                                                        className="flex items-center gap-1 text-[11px] font-bold text-primary bg-primary/5 border border-primary/20 rounded-xl px-3 py-1.5"
+                                                        className="relative before:absolute before:top-0 before:-bottom-3 before:-inset-x-1 before:content-[''] flex items-center gap-1 text-xs font-bold text-primary-text bg-primary/5 border border-primary/20 rounded-xl px-3 py-1.5"
                                                     >
                                                         <PencilSimple size={12} weight="bold" /> 改写
                                                     </button>
                                                     <button
                                                         onClick={() => void removeEntry(room, e)}
-                                                        className="flex items-center gap-1 text-[11px] font-bold text-rose-400 bg-rose-50 border border-rose-100 rounded-xl px-3 py-1.5"
+                                                        className="relative before:absolute before:top-0 before:-bottom-3 before:-inset-x-1 before:content-[''] flex items-center gap-1 text-xs font-bold text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-1.5"
                                                     >
                                                         <Trash size={12} weight="bold" /> 删除
                                                     </button>

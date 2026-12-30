@@ -20,11 +20,13 @@ import {
   stripElevenLabsMarkupForDisplay,
   synthesizeSpeechElevenLabsDetailed,
 } from './elevenLabsTts';
-import { cleanTextForTts, cleanVoiceMarkupForDisplay } from './minimaxTts';
+import { cleanTextForTts, cleanVoiceMarkupForDisplay, stripEmotionTags } from './minimaxTts';
 import { cleanTextForTtsFish, fishS3DirectionsActive, resolveFishAudioApiKey, resolveFishModel, stripFishMarkupForDisplay } from './fishAudioTts';
 import { resolveMiniMaxApiKey } from './minimaxApiKey';
 import { supportsElevenLabsAudioTags } from './elevenLabsModels';
 import { stripColoredTextTags } from './coloredText';
+import { stripSvgBlocks } from './svgPrompt';
+import { stripDeviceActionTags } from './androidRealityBridge';
 
 export type { TtsResult };
 
@@ -52,7 +54,7 @@ export async function synthesizeSpeechDetailed(
   options?: TtsSynthesisOptions,
 ): Promise<TtsResult> {
   assertTtsLanguageSupported(char, apiConfig, options?.languageBoost);
-  const cleanText = stripColoredTextTags(text);
+  const cleanText = stripDeviceActionTags(stripSvgBlocks(stripColoredTextTags(text), ''));
   const provider = resolveTtsProvider(apiConfig);
   if (provider === 'fishaudio') {
     return synthesizeSpeechFishDetailed(cleanText, char, apiConfig, options);
@@ -97,11 +99,11 @@ export const canSynthesizeSpeech = (char: CharacterProfile, apiConfig: APIConfig
   return !!resolveMiniMaxApiKey(apiConfig);
 };
 
-/** 按服务商清洗待朗读文本，调用方不应再自己猜哪种标签该保留。 */
-export const cleanTextForTtsProvider = (text: string, apiConfig: APIConfig): string => {
-  const plainText = stripColoredTextTags(text);
+/** 按服务商清洗待朗读文本，调用方不应再自己猜哪种标签该保留。要传角色：角色单独设了鱼声模型时，按那个模型决定标签收不收敛。 */
+export const cleanTextForTtsProvider = (text: string, apiConfig: APIConfig, char?: CharacterProfile | null): string => {
+  const plainText = stripDeviceActionTags(stripSvgBlocks(stripColoredTextTags(text), ''));
   const provider = resolveTtsProvider(apiConfig);
-  if (provider === 'fishaudio') return cleanTextForTtsFish(plainText, fishS3DirectionsActive(apiConfig));
+  if (provider === 'fishaudio') return cleanTextForTtsFish(plainText, fishS3DirectionsActive(apiConfig, char));
   if (provider === 'elevenlabs') return cleanTextForTtsElevenLabs(plainText, resolveElevenLabsModel(apiConfig));
   return cleanTextForTts(plainText);
 };
@@ -109,7 +111,7 @@ export const cleanTextForTtsProvider = (text: string, apiConfig: APIConfig): str
 export const stripTtsMarkupForDisplay = (text: string, apiConfig: APIConfig): string => {
   const provider = resolveTtsProvider(apiConfig);
   if (provider === 'fishaudio') return stripFishMarkupForDisplay(text);
-  if (provider === 'elevenlabs') return stripElevenLabsMarkupForDisplay(text, resolveElevenLabsModel(apiConfig));
+  if (provider === 'elevenlabs') return stripElevenLabsMarkupForDisplay(stripEmotionTags(text), resolveElevenLabsModel(apiConfig));
   return cleanVoiceMarkupForDisplay(text);
 };
 

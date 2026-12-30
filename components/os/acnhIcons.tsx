@@ -135,6 +135,12 @@ const ACNH_ICON_MAP: Partial<Record<AppID, React.ReactNode>> = {
     {bookGlyph}
     <path d="M58 28 V58 L64 52 L70 58 V28Z" fill="#82D5BB" stroke={BROWN} strokeWidth="2.5" strokeLinejoin="round" />
   </>),
+  [AppID.CharacterCover]: draw([22, 18, 78, 84], <>
+    <rect x="38" y="20" width="24" height="36" rx="12" fill="#F29DB6" stroke={BROWN} strokeWidth="3" />
+    <path d="M44 31 H56 M44 39 H56 M44 47 H56" stroke={CREAM} strokeWidth="2.4" strokeLinecap="round" />
+    <path d="M30 48 A20 20 0 0 0 70 48" fill="none" stroke={BROWN} strokeWidth="3.2" strokeLinecap="round" />
+    <path d="M50 68 V79 M38 79 H62" stroke={BROWN} strokeWidth="3.2" strokeLinecap="round" />
+  </>),
   [AppID.LifeRecord]: draw([21, 22, 79, 79], <>
     <rect x="23" y="24" width="54" height="54" rx="10" fill={CREAM} />
     <path d="M56 36 C65 36 68 46 60 55 C53 62 43 60 40 54 C42 44 48 36 56 36Z" fill="#82D5BB" />
@@ -157,6 +163,11 @@ const ACNH_ICON_MAP: Partial<Record<AppID, React.ReactNode>> = {
     <rect x="27" y="34" width="22" height="16" rx="3" fill="#B7A98C" />
     <rect x="54" y="34" width="20" height="4" rx="2" fill={BROWN} /><rect x="54" y="43" width="20" height="4" rx="2" fill={BROWN} />
     <rect x="27" y="56" width="46" height="4" rx="2" fill={BROWN} /><rect x="27" y="64" width="36" height="4" rx="2" fill="#B7A98C" />
+  </>),
+  [AppID.AppMarket]: draw([18, 22, 82, 80], <>
+    <rect x="24" y="40" width="52" height="40" rx="5" fill={CREAM} />
+    <path d="M24 22 H76 L82 42 a8 8 0 0 1 -16 0 a8 8 0 0 1 -16 0 a8 8 0 0 1 -16 0 a8 8 0 0 1 -16 0Z" fill="#889DF0" />
+    <rect x="31" y="57" width="16" height="23" rx="3" fill={BROWN} /><rect x="54" y="57" width="15" height="12" rx="3" fill="#B7A98C" />
   </>),
 };
 
@@ -232,7 +243,7 @@ export const AcnhActionTile: React.FC<{ kind: string }> = ({ kind }) => {
   const a = ACTION_TILES[kind];
   if (!a) return null;
   return (
-    <div className="w-14 h-14 flex items-center justify-center overflow-hidden" style={{ background: a.color, borderRadius: '30%' }}>
+    <div className="sully-chat-action-icon w-14 h-14 flex items-center justify-center overflow-hidden" style={{ background: a.color, borderRadius: '30%' }}>
       <div className="w-[66%] h-[66%]">{draw(a.bbox, a.glyph)}</div>
     </div>
   );
